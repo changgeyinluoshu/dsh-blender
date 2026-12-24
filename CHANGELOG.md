@@ -2,6 +2,14 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.5.1
+
+花海地铁实测修复（用户本机 WorkBuddy + Blender 5.2.2 踩坑反馈）：
+
+- **fog 参数**：`game.atmosphere` 显式传 `fog=true` 不再报 `'bool' object is not subscriptable`——`true`=预设雾、`false`=关雾、字典=自定义密度/颜色，非法类型中文友好报错；新增 `exposure` 参数；
+- **cyberpunk 调亮**：太阳 0.25→0.7、雾密度 0.0055→0.0032、曝光 +0.22，霓虹点光扩到站台侧+列车侧共 6 盏（原三盏照不到列车朝站台那侧，整面全黑）；bloom_dusk 雾降至 0.003 并加站台侧补光；
+- **配方坐标**：花海地铁霓虹牌 y 7.6→6.85（后墙面 y=7.30–7.60，原坐标把发光字嵌进墙里），并注明避让算法。
+
 ## 0.5.0
 
 赛博朋克「花海地铁」场景（工具数不变，仍 29 个；新资产进 `blender_prop` kind 扩展）：
