@@ -319,6 +319,19 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     await tools.find((t) => t.name === 'blender_export').execute({ preset: 'unreal' }, {})
     assert.equal(fake.requests.at(-1).params.format, 'fbx')
     assert.equal(fake.requests.at(-1).params.triangulate, true)
+    // v0.4 精致化参数透传：草花资产、岛屿地形、散布换色、树变体
+    await tools.find((t) => t.name === 'blender_prop').execute({ kind: 'grass', blades: 9, seed: 2 }, {})
+    assert.equal(fake.requests.at(-1).params.kind, 'grass')
+    assert.equal(fake.requests.at(-1).params.blades, 9)
+    await tools.find((t) => t.name === 'blender_prop').execute({ kind: 'tree', variant: 'autumn', layers: 5 }, {})
+    assert.equal(fake.requests.at(-1).params.variant, 'autumn')
+    await tools.find((t) => t.name === 'blender_terrain').execute({ shape: 'island', seed: 7 }, {})
+    assert.equal(fake.requests.at(-1).params.shape, 'island')
+    await tools.find((t) => t.name === 'blender_scatter').execute({ source: 'Grass', count: 500, vary_color: true, tilt: 0.08 }, {})
+    assert.equal(fake.requests.at(-1).params.vary_color, true)
+    assert.equal(fake.requests.at(-1).params.tilt, 0.08)
+    const prop = tools.find((t) => t.name === 'blender_prop')
+    assert.ok(prop.parameters.properties.kind.enum.includes('flower'))
   } finally {
     await fake.close()
   }
