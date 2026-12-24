@@ -41,6 +41,69 @@ def _require(path):
     return os.path.abspath(str(path))
 
 
+
+def _scene_stats(objects):
+    """回导验证用的场景统计：对象数、三角面、包围盒尺寸、材质数。"""
+    meshes = [obj for obj in objects if obj.type == "MESH"]
+    tris = 0
+    materials = set()
+    mins = [float("inf")] * 3
+    maxs = [float("-inf")] * 3
+    for obj in meshes:
+        tris += sum(max(0, len(poly.vertices) - 2) for poly in obj.data.polygons)
+        materials.update(slot.material.name for slot in obj.material_slots if slot.material)
+        for corner in obj.bound_box:
+            world = obj.matrix_world @ mathutils.Vector(corner)
+            for i in range(3):
+                mins[i] = min(mins[i], world[i])
+                maxs[i] = max(maxs[i], world[i])
+    dims = [round(maxs[i] - mins[i], 5) for i in range(3)] if meshes else [0, 0, 0]
+    return {"objects": len(objects), "mesh_objects": len(meshes), "triangles": tris,
+            "dimensions": dims, "materials": len(materials)}
+
+
+def _verify_roundtrip(filepath, fmt, source_objects):
+    """把刚导出的文件导回来核对，再清理临时对象，不污染场景。"""
+    if fmt in {"blend", "usd", "usda", "usdc", "usdz"}:
+        return {"skipped": True, "reason": f"{fmt} 不做回导验证（blend 会替换文件，USD 导入差异大）"}
+    before_stats = _scene_stats(source_objects)
+    before_names = {obj.name for obj in bpy.data.objects}
+    before_data = {id(block) for block in list(bpy.data.meshes) + list(bpy.data.materials)}
+    created = []
+    try:
+        if fmt in {"glb", "gltf"}:
+            _call([(bpy.ops.import_scene.gltf, {"filepath": filepath})], "回导 glTF")
+        elif fmt == "fbx":
+            _call([(bpy.ops.import_scene.fbx, {"filepath": filepath})], "回导 FBX")
+        elif fmt == "obj":
+            _call([(bpy.ops.wm.obj_import, {"filepath": filepath})], "回导 OBJ")
+        elif fmt == "stl":
+            _call([(bpy.ops.wm.stl_import, {"filepath": filepath})], "回导 STL")
+        elif fmt == "ply":
+            _call([(bpy.ops.wm.ply_import, {"filepath": filepath})], "回导 PLY")
+        else:
+            return {"skipped": True, "reason": f"{fmt} 无回导器"}
+        bpy.context.view_layer.update()
+        created = [obj for obj in bpy.data.objects if obj.name not in before_names]
+        after_stats = _scene_stats(created)
+    finally:
+        for obj in created:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        for block in list(bpy.data.meshes) + list(bpy.data.materials):
+            if id(block) not in before_data and block.users == 0:
+                (bpy.data.meshes if isinstance(block, bpy.types.Mesh) else bpy.data.materials).remove(block)
+        bpy.context.view_layer.update()
+    # 轴向转换（Y-up）会 permute 尺寸，排序后比较更公平
+    src_dims = sorted(before_stats["dimensions"], reverse=True)
+    dst_dims = sorted(after_stats["dimensions"], reverse=True)
+    dim_error = max((abs(a - b) for a, b in zip(src_dims, dst_dims)), default=0)
+    tri_diff = after_stats["triangles"] - before_stats["triangles"]
+    ok = dim_error < 0.01 and abs(tri_diff) <= max(4, before_stats["triangles"] * 0.02)
+    return {"ok": ok, "source": before_stats, "roundtrip": after_stats,
+            "triangle_diff": tri_diff, "dimension_error_m": round(dim_error, 5),
+            "cleaned_up": True,
+            "hint": "回导一致，可放心交付。" if ok else "回导有差异：查轴向/单位缩放、修改器是否烘焙、材质是否丢失。"}
+
 @registry.command("export.file")
 def export_file(server, params):
     """导出场景/选择集。返回落盘路径与字节数。"""
@@ -143,9 +206,15 @@ def export_file(server, params):
         "unity": "Unity：FBX 导入后检查 Scale Factor 与材质贴图路径；轴心为建模原点，道具请以底部中心为原点建模。",
         "unreal": "Unreal：FBX 已三角化；导入时确认单位（cm）与法线，材质需在 UE 里重连。",
     }
+    verification = None
+    if params.get("verify_roundtrip"):
+        source = ([obj for obj in bpy.context.selected_objects] if selected
+                  else list(bpy.context.scene.objects))
+        verification = _verify_roundtrip(filepath, fmt, source)
     return {
         "preset": params.get("preset"),
         "engine_note": notes.get(str(params.get("preset") or "")),
+        "verification": verification,
         "path": filepath,
         "format": fmt,
         "bytes": size,
