@@ -115,7 +115,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.6.0.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.6.1.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -186,7 +186,7 @@ blender_configure action=doctor
 | `blender_mesh_qa` | 网格体检：三角面/非流形/松散/零面积/法线/n-gon/UV/材质/包围盒 + 问题清单，可带面数预算 |
 | `blender_decimate` | 减面到目标三角面（collapse 二分试算）或硬表面 planar 角度溶解，报告减幅 |
 | `blender_uv_unwrap` | UV 展开 smart/cube/cylinder/sphere，报告覆盖率与岛数 |
-| `blender_assemble` | 装配对齐（包围盒 center/min/max/on_top）、贴地、设枢轴（底部中心等） |
+| `blender_assemble` | 装配对齐（包围盒/轴心 center/min/max/on_top，旋转件用 align_by=origin）、贴地、设枢轴（底部中心等） |
 | `blender_configure` | 查看状态、改配置、启动 Blender、安装 add-on、诊断 |
 
 所有工具都返回结构化 JSON，并在需要时给出「下一步该做什么」的提示。
