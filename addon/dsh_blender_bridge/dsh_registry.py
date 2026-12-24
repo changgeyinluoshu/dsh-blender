@@ -37,6 +37,7 @@ def _ensure_loaded():
     import dsh_ops_mesh  # noqa: F401
     import dsh_ops_look  # noqa: F401
     import dsh_ops_io  # noqa: F401
+    import dsh_ops_game  # noqa: F401
 
 
 def command_names():
