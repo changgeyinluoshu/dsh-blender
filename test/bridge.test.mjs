@@ -289,11 +289,37 @@ test('材质预设与多视角参数透传到桥', async () => {
 test('工具总数与新工具 schema 完整', () => {
   const { tools } = buildTools({ timeoutMs: 5000 })
   const names = tools.map((tool) => tool.name)
-  assert.equal(names.length, 25)
-  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch']) {
+  assert.equal(names.length, 29)
+  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch', 'blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere']) {
     assert.ok(names.includes(name), name)
   }
   const batch = tools.find((tool) => tool.name === 'blender_batch')
   assert.deepEqual(batch.parameters.required, ['steps'])
   assert.equal(batch.parameters.properties.steps.items.properties.cmd.type, 'string')
+})
+
+test('游戏场景工具与导出预设转发到桥', async () => {
+  const fake = await fakeBlender((request, socket) => reply(socket, {
+    id: request.id, ok: true, result: { cmd: request.cmd },
+  }))
+  const { tools } = buildTools({ port: fake.port, outputDir: mkdtempSync(join(tmpdir(), 'dsh-blender-')), timeoutMs: 5000 })
+  try {
+    await tools.find((t) => t.name === 'blender_terrain').execute({ size: 60, seed: 7 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'game.terrain')
+    await tools.find((t) => t.name === 'blender_prop').execute({ kind: 'house', location: [6, 4, 0] }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'game.prop')
+    await tools.find((t) => t.name === 'blender_scatter').execute({ source: 'Tree', count: 120, avoid_radius: 13 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'game.scatter')
+    await tools.find((t) => t.name === 'blender_atmosphere').execute({ preset: 'sunset' }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'game.atmosphere')
+    await tools.find((t) => t.name === 'blender_export').execute({ preset: 'godot' }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'export.file')
+    assert.equal(fake.requests.at(-1).params.format, 'glb')
+    assert.equal(fake.requests.at(-1).params.preset, 'godot')
+    await tools.find((t) => t.name === 'blender_export').execute({ preset: 'unreal' }, {})
+    assert.equal(fake.requests.at(-1).params.format, 'fbx')
+    assert.equal(fake.requests.at(-1).params.triangulate, true)
+  } finally {
+    await fake.close()
+  }
 })
