@@ -1,7 +1,7 @@
 {
   "name": "dsh-blender-studio",
-  "version": "0.2.0",
-  "description": "Give DeepSeek Harness agents live control of Blender: create and edit meshes, apply modifiers and booleans, build materials, render previews and export models (GLB/FBX/OBJ/STL) straight from the chat. Ships the Blender-side bridge add-on.",
+  "version": "0.3.0",
+  "description": "Give AI agents (DSH, Doubao, WorkBuddy, Claude, Cursor, ChatGPT via remote MCP) live control of Blender: modeling, low-poly game scenes (terrain/scatter/props/atmosphere), render previews and engine export presets. Ships the Blender-side bridge add-on and a zero-dependency MCP server.",
   "type": "module",
   "main": "lib/index.js",
   "license": "MIT",
@@ -35,7 +35,10 @@
     "LICENSE",
     "icon.svg",
     "!addon/**/__pycache__",
-    "!addon/**/*.pyc"
+    "!addon/**/*.pyc",
+    "mcp",
+    "docs/multi-agent.md",
+    "docs/recipes.md"
   ],
   "exports": {
     ".": "./lib/index.js",
@@ -63,5 +66,8 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "bin": {
+    "dsh-blender-mcp": "mcp/server.mjs"
   }
 }
