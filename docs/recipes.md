@@ -206,9 +206,11 @@
      混在发光花之间，避免满屏一个亮度。总量控制在 2000 株内，
      超了视口明显变卡（上限 5000 是给渲染机留的）。
 5. **霓虹灯牌** `blender_prop kind=neon_sign text="花海地铁 BLOOMLINE"
-   color=#ff4fa3 size=1.3 location=[-16,7.6,2.2]` 挂站台后墙上方；
-   再一块青色 `text="赛博朋克 CYBER" color=#22d3ee location=[16,7.6,2.2]`
-   粉青对撞是赛博感核心。中文等字自动加载系统字体，无中文字体时退默认字体。
+   color=#ff4fa3 size=1.3 location=[-16,6.85,2.2]` 挂站台后墙前方；
+   再一块青色 `text="赛博朋克 CYBER" color=#22d3ee location=[16,6.85,2.2]`
+   粉青对撞是赛博感核心。注意 y 避让：站台后墙面在 y=7.30–7.60，
+   霓虹牌放 y=7.6 会把发光字整个嵌进墙里看不见，牌面须前移到 y≈6.85
+   （墙面前方约 0.45）；站台 depth 改了按「后墙面 y − 0.75」重算。中文等字自动加载系统字体，无中文字体时退默认字体。
 6. **拱顶（可选，地下站氛围）** `blender_prop kind=tunnel_arch length=76
    radius=7.5 location=[0,2,0] accent_color=#22d3ee` ——半圆柱壳+发光环。
    开放式地面站就跳过，换 `blender_atmosphere preset=bloom_dusk` 走黄昏花海版。
