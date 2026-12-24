@@ -18,6 +18,7 @@
 - [验证连通](#验证连通)
 - [工具清单](#工具清单)
 - [典型工作流](#典型工作流)
+- [3D 美术 Skill](#3d-美术-skill把经验给-agent)
 - [配置](#配置)
 - [架构与线程模型](#架构与线程模型)
 - [安全](#安全)
@@ -114,7 +115,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.5.1.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.6.0.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -173,7 +174,7 @@ blender_configure action=doctor
 | `blender_material` | 建 / 指派 / 改 / 列材质；`preset` 一键程序材质：wood 木纹 / marble 大理石 / brushed_metal 拉丝金属 / fabric 布料 / leather 皮革 / stone 粗石 / plastic / ceramic 陶瓷 / glass 玻璃 / emissive 发光 |
 | `blender_render_view` | 相机渲染预览 PNG（自动补光、自动取景）；`views=[front,side,top,iso]` 一次出四视角图供 agent 自检比例 |
 | `blender_screenshot` | 截 3D 视口 / 整个窗口（仅 GUI 会话） |
-| `blender_export` | 导出 glb / gltf / fbx / obj / stl / ply / usd / blend |
+| `blender_export` | 导出 glb / gltf / fbx / obj / stl / ply / usd / blend；`verify_roundtrip=true` 导出后回导核对对象/面数/尺寸/材质并清理 |
 | `blender_import` | 导入 obj / fbx / stl / ply / glb / usd / dae |
 | `blender_scene` | 场景信息 / 清场 / 3D 光标 / 单位 / 渲染引擎 / 集合 |
 | `blender_file` | undo / redo / save / save_as / open / new / revert |
@@ -182,6 +183,10 @@ blender_configure action=doctor
 | `blender_prop` | 低多边形资产：tree（多层错落/秋色/雪顶）/ rock / house（地基/屋檐/烟囱/窗框/台阶，seed 换配色）/ lamp / fence / road（路肩/车辙/路边石）/ grass / flower（`glow` 发光花瓣）/ station_platform（屏蔽门/发光站名牌/广告灯箱）/ train（多节列车/发光车窗/受电弓）/ track（钢轨/轨枕/道砟）/ neon_sign（霓虹灯牌）/ tunnel_arch（拱顶隧道发光环） |
 | `blender_scatter` | 随机散布（种子可复现、避开中心、贴地、缩放/倾斜/逐个换色、linked 实例） |
 | `blender_atmosphere` | 氛围预设：day / sunset / night / overcast / cyberpunk（深蓝紫+粉青霓虹点光+紫雾）/ bloom_dusk（花海黄昏）（长阴影太阳+天空+雾+Standard 色彩保饱和） |
+| `blender_mesh_qa` | 网格体检：三角面/非流形/松散/零面积/法线/n-gon/UV/材质/包围盒 + 问题清单，可带面数预算 |
+| `blender_decimate` | 减面到目标三角面（collapse 二分试算）或硬表面 planar 角度溶解，报告减幅 |
+| `blender_uv_unwrap` | UV 展开 smart/cube/cylinder/sphere，报告覆盖率与岛数 |
+| `blender_assemble` | 装配对齐（包围盒 center/min/max/on_top）、贴地、设枢轴（底部中心等） |
 | `blender_configure` | 查看状态、改配置、启动 Blender、安装 add-on、诊断 |
 
 所有工具都返回结构化 JSON，并在需要时给出「下一步该做什么」的提示。
@@ -224,7 +229,7 @@ blender_configure action=doctor
 
 ## 多智能体接入（MCP）
 
-不只 DSH 能用：v0.3.0 起提供零依赖 MCP server，全部 29 个工具暴露给支持 MCP 的智能体：
+不只 DSH 能用：v0.3.0 起提供零依赖 MCP server，全部 33 个工具暴露给支持 MCP 的智能体：
 
 ```bash
 node mcp/server.mjs            # stdio：豆包工作 / WorkBuddy / Claude Desktop / Cursor / VS Code
@@ -252,6 +257,23 @@ Terrain/Buildings/Props/Vegetation/Lighting/Transit 集合归类。完整配方�
 `flower glow=true` 发光花海散布 + `blender_atmosphere preset=cyberpunk`，
 真实地铁比例（轨距 1.435、车宽 2.8、站台长 60），配方见 recipes 的
 「花海地铁 Bloomline」章节（风格化复刻同类场景，非逐帧还原原作）。
+
+## 3D 美术 Skill（把经验给 agent）
+
+工具解决「能操作」，Skill 解决「按什么顺序想、什么叫成品」。
+仓库自带 [`skill/SKILL.md`](skill/SKILL.md)：参考图拆解、尺寸表与面数预算、
+大形→细节顺序、精细感清单、成品工序（QA→减面→UV→回导验证）、
+参考图三轮迭代、评审验收、LOD 与命名规范。
+
+装到你的 agent：把 `skill/` 目录复制到该 agent 的 skills 目录
+（如 Claude 类工具的 `~/.claude/skills/blender-3d-artist/`），
+或在对话开始时让 agent 先读这个文件；各平台目录约定不同，
+以平台最新文档为准。配合 MCP/DSH 的 `blender_*` 工具使用，
+一句话即可走完「拼装 → 减面到预算 → UV → 导出回导」。
+
+结构借鉴 arjun988/blender-skills、EL4CTEO/blender-skills、
+majidmanzarpour/blender-game-skills、digitalkeed/blender-agent-skills
+（均为 MIT，致谢见 SKILL.md 末尾）。
 
 ## 配置
 
@@ -286,7 +308,7 @@ blender_configure action=install_addon
 ```text
 ┌──────────────────────── DSH 进程 ────────────────────────┐        ┌────────────── Blender 进程 ──────────────┐
 │  dsh-blender-studio (lib/index.js)                       │        │  DSH Blender Bridge add-on               │
-│   ├─ 29 个 blender_* 工具 (ctx.tools.register)            │        │   ├─ dsh_server.py   socket 接受线程      │
+│   ├─ 33 个 blender_* 工具 (ctx.tools.register)            │        │   ├─ dsh_server.py   socket 接受线程      │
 │   ├─ bridge.js  TCP + NDJSON 客户端（一请求一连接）        │  TCP   │   │     └─ queue.Queue（跨线程搬运）    │
 │   └─ runtime.js 配置 / 产物目录 / Blender 定位             │ <────> │   ├─ bpy.app.timers 主线程泵（GUI）      │
 │                                                          │ 127.0.0.1│   ├─ serve_forever 主线程循环（headless）│
