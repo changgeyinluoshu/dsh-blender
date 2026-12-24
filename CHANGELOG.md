@@ -2,6 +2,16 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.3.0
+
+多智能体接入 + 游戏场景搭建（29 个工具、40 个桥命令）：
+
+- **MCP server** `mcp/server.mjs`（零依赖，bin `dsh-blender-mcp`）：stdio 模式供豆包工作（自定义连接器）、WorkBuddy（`~/.workbuddy/mcp.json`）、Claude Desktop / Cursor / VS Code 等本地客户端接入；`--http` 本地 Streamable HTTP 简化版（默认绑 127.0.0.1，Bearer 令牌，非回环绑定强制令牌）供远程场景。工具定义与 DSH 插件共用同一份。接入说明见 `docs/multi-agent.md`（含 ChatGPT 只能远程 MCP、需隧道+令牌的如实说明）；
+- **游戏场景工具**：`blender_terrain`（种子噪声地形、中心压平、按高度分色）、`blender_prop`（低多边形 tree/rock/house/lamp/fence/road 参数化生成）、`blender_scatter`（种子散布、避开中心、射线贴地、linked 实例）、`blender_atmosphere`（day/sunset/night/overcast 太阳+天空+雾预设），对象按 Terrain/Buildings/Props/Vegetation/Lighting 集合归类；
+- **引擎导出预设**：`blender_export preset=godot|unity|unreal` 自动填格式/轴向/三角化并返回引擎注意事项；
+- **配方**：`docs/recipes.md` 新增低多边形村庄完整配方；
+- 离线单测增至 18 项（MCP 协议子进程测试、游戏工具与导出预设转发）。
+
 ## 0.2.0
 
 为「一句话建精细模型」补齐建模能力（25 个工具、36 个桥命令）：
