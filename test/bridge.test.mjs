@@ -289,8 +289,8 @@ test('材质预设与多视角参数透传到桥', async () => {
 test('工具总数与新工具 schema 完整', () => {
   const { tools } = buildTools({ timeoutMs: 5000 })
   const names = tools.map((tool) => tool.name)
-  assert.equal(names.length, 29)
-  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch', 'blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere']) {
+  assert.equal(names.length, 33)
+  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch', 'blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere', 'blender_mesh_qa', 'blender_decimate', 'blender_uv_unwrap', 'blender_assemble']) {
     assert.ok(names.includes(name), name)
   }
   const batch = tools.find((tool) => tool.name === 'blender_batch')
@@ -364,6 +364,40 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     assert.equal(fake.requests.at(-1).params.exposure, 0.22)
     const atmo = tools.find((t) => t.name === 'blender_atmosphere')
     assert.ok(atmo.parameters.properties.preset.enum.includes('bloom_dusk'))
+  } finally {
+    await fake.close()
+  }
+})
+
+test('成品工序工具与回导验证参数透传到桥', async () => {
+  const fake = await fakeBlender((request, socket) => reply(socket, {
+    id: request.id, ok: true, result: { cmd: request.cmd },
+  }))
+  const { tools } = buildTools({ port: fake.port, outputDir: mkdtempSync(join(tmpdir(), 'dsh-blender-')), timeoutMs: 5000 })
+  try {
+    await tools.find((t) => t.name === 'blender_mesh_qa').execute({ names: ['Drone'], triangle_budget: 2500 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'mesh.qa')
+    assert.equal(fake.requests.at(-1).params.triangle_budget, 2500)
+    await tools.find((t) => t.name === 'blender_decimate').execute({ name: 'Drone', target_triangles: 2500 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'mesh.decimate')
+    assert.equal(fake.requests.at(-1).params.target_triangles, 2500)
+    await tools.find((t) => t.name === 'blender_decimate').execute({ name: 'Panel', mode: 'planar', angle_limit: 5 }, {})
+    assert.equal(fake.requests.at(-1).params.mode, 'planar')
+    assert.equal(fake.requests.at(-1).params.angle_limit, 5)
+    await tools.find((t) => t.name === 'blender_uv_unwrap').execute({ name: 'Drone', method: 'smart', angle_limit: 66, island_margin: 0.003 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'mesh.uv_unwrap')
+    assert.equal(fake.requests.at(-1).params.method, 'smart')
+    await tools.find((t) => t.name === 'blender_assemble').execute({ action: 'align', name: 'Duct_L', target: 'Body', mode: 'on_top', axes: 'xz' }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'object.assemble')
+    assert.equal(fake.requests.at(-1).params.mode, 'on_top')
+    await tools.find((t) => t.name === 'blender_assemble').execute({ action: 'pivot', name: 'Drone', mode: 'bottom_center' }, {})
+    assert.equal(fake.requests.at(-1).params.action, 'pivot')
+    await tools.find((t) => t.name === 'blender_export').execute({ preset: 'godot', verify_roundtrip: true }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'export.file')
+    assert.equal(fake.requests.at(-1).params.verify_roundtrip, true)
+    const decimate = tools.find((t) => t.name === 'blender_decimate')
+    assert.deepEqual(decimate.parameters.required, ['name'])
+    assert.ok(decimate.parameters.properties.mode.enum.includes('planar'))
   } finally {
     await fake.close()
   }
