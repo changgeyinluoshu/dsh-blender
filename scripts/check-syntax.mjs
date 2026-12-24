@@ -24,7 +24,7 @@ function walk(directory) {
 }
 
 let failed = 0
-const files = [...walk(join(ROOT, 'lib')), ...walk(join(ROOT, 'scripts')), ...walk(join(ROOT, 'test'))]
+const files = [...walk(join(ROOT, 'lib')), ...walk(join(ROOT, 'scripts')), ...walk(join(ROOT, 'test')), ...walk(join(ROOT, 'mcp'))]
 for (const file of files) {
   const result = spawnSync(process.execPath, ['--check', file], { stdio: 'ignore' })
   const label = file.slice(ROOT.length + 1)
