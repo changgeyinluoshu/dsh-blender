@@ -402,27 +402,42 @@ def object_assemble(server, params):
         t_center = [(t_mins[i] + t_maxs[i]) / 2 for i in range(3)]
         axes = str(params.get("axes") or "xyz").lower()
         mode = str(params.get("mode") or "center").lower()  # center/min/max/top/on_top
+        align_by = str(params.get("align_by") or "bbox").lower()
+        if align_by not in {"bbox", "origin"}:
+            raise protocol.CommandError(f"不支持的 align_by：{align_by}", code="BAD_MODE",
+                                        hint="可用：bbox（包围盒，默认）/ origin（对象轴心，旋转件用）")
         offset = helpers.as_vector(params.get("offset"))
+        # align_by=origin：以对象轴心为对齐参考点。桨叶/轮子等旋转件的
+        # 包围盒中心≠旋转轴心（实测三叶桨差约 0.035m），按 bbox 对齐会偏心。
+        origin = [float(v) for v in obj.matrix_world.translation]
+        src_min = origin if align_by == "origin" else mins
+        src_max = origin if align_by == "origin" else maxs
+        src_center = origin if align_by == "origin" else center
         moved = [0.0, 0.0, 0.0]
         for i, axis in enumerate("xyz"):
-            if axis not in axes and not (mode == "on_top" and axis == "z"):
-                continue
-            if mode == "min":
-                delta = t_mins[i] - mins[i]
-            elif mode == "max":
-                delta = t_maxs[i] - maxs[i]
-            elif mode == "on_top" and axis == "z":
-                delta = t_maxs[2] - mins[2]
-            elif mode == "on_top":
-                delta = t_center[i] - center[i]
-            else:
-                delta = t_center[i] - center[i]
+            # offset 独立于 axes 生效：axes 只决定对齐哪些轴，offset 三轴都加。
+            # （v0.6.0 bug：axes=yz 时 offset 的 x 被连带跳过。）
+            delta = 0.0
+            if axis in axes or (mode == "on_top" and axis == "z"):
+                if mode == "min":
+                    delta = t_mins[i] - src_min[i]
+                elif mode == "max":
+                    delta = t_maxs[i] - src_max[i]
+                elif mode == "on_top" and axis == "z":
+                    delta = t_maxs[2] - src_min[2]
+                else:
+                    delta = t_center[i] - src_center[i]
             moved[i] = delta + offset[i]
         obj.location = [obj.location[i] + moved[i] for i in range(3)]
         bpy.context.view_layer.update()
         return {"name": obj.name, "action": "align", "target": target.name, "mode": mode,
-                "axes": axes, "moved": [round(v, 5) for v in moved],
+                "axes": axes, "align_by": align_by,
+                "offset": [round(v, 5) for v in offset],
+                "moved": [round(v, 5) for v in moved],
                 "location": [round(v, 5) for v in obj.location],
-                "hint": "按世界包围盒对齐；mode=on_top 把部件放到目标顶面（如涵道装到机身上）。"}
+                "hint": ("按对象轴心对齐（旋转件不偏心）；offset 三轴独立生效。"
+                         if align_by == "origin" else
+                         "按世界包围盒对齐；桨叶/轮子等旋转件请用 align_by=origin 免偏心；"
+                         "offset 三轴独立生效，不受 axes 限制。")}
     raise protocol.CommandError(f"不支持的 assemble action：{action}", code="BAD_ACTION",
                                 hint="可用：align / snap_to_ground / pivot")
