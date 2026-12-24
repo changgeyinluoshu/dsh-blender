@@ -356,6 +356,12 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     await tools.find((t) => t.name === 'blender_atmosphere').execute({ preset: 'cyberpunk' }, {})
     assert.equal(fake.requests.at(-1).cmd, 'game.atmosphere')
     assert.equal(fake.requests.at(-1).params.preset, 'cyberpunk')
+    // v0.5.1 实测修复：fog=true/false 与 exposure 透传（桥端归一化，bool 不再当 dict）
+    await tools.find((t) => t.name === 'blender_atmosphere').execute({ preset: 'cyberpunk', fog: true }, {})
+    assert.equal(fake.requests.at(-1).params.fog, true)
+    await tools.find((t) => t.name === 'blender_atmosphere').execute({ preset: 'cyberpunk', fog: false, exposure: 0.22 }, {})
+    assert.equal(fake.requests.at(-1).params.fog, false)
+    assert.equal(fake.requests.at(-1).params.exposure, 0.22)
     const atmo = tools.find((t) => t.name === 'blender_atmosphere')
     assert.ok(atmo.parameters.properties.preset.enum.includes('bloom_dusk'))
   } finally {
