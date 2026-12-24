@@ -266,7 +266,7 @@ test('材质预设与多视角参数透传到桥', async () => {
     id: request.id,
     ok: true,
     result: request.cmd === 'render.image'
-      ? { paths: ['a.front.png', 'a.iso.png'], views: [] }
+      ? { paths: ['a.front.png', 'a.iso.png'], views: [], resolution: [960, 720], restored_resolution: [1920, 1080] }
       : { material: { name: 'Oak', procedural: true } },
   }))
   const { tools } = buildTools({ port: fake.port, outputDir: mkdtempSync(join(tmpdir(), 'dsh-blender-')), timeoutMs: 5000 })
@@ -281,6 +281,10 @@ test('材质预设与多视角参数透传到桥', async () => {
     const result = await render.execute({ views: ['front', 'side', 'top', 'iso'] }, {})
     assert.deepEqual(fake.requests.at(-1).params.views, ['front', 'side', 'top', 'iso'])
     assert.match(result.hint, /read_image/)
+    // resolution = 本次实际渲染像素，restored_resolution = 恢复后的场景设置，两者透传不混淆
+    assert.deepEqual(result.resolution, [960, 720])
+    assert.deepEqual(result.restored_resolution, [1920, 1080])
+    assert.match(render.description, /actual rendered pixel size/)
   } finally {
     await fake.close()
   }
@@ -390,6 +394,15 @@ test('成品工序工具与回导验证参数透传到桥', async () => {
     await tools.find((t) => t.name === 'blender_assemble').execute({ action: 'align', name: 'Duct_L', target: 'Body', mode: 'on_top', axes: 'xz' }, {})
     assert.equal(fake.requests.at(-1).cmd, 'object.assemble')
     assert.equal(fake.requests.at(-1).params.mode, 'on_top')
+    await tools.find((t) => t.name === 'blender_assemble').execute(
+      { action: 'align', name: 'Rotor_L', target: 'Duct_L', mode: 'center', axes: 'yz', align_by: 'origin', offset: [0.55, 0, 0.05] }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'object.assemble')
+    assert.equal(fake.requests.at(-1).params.align_by, 'origin')
+    assert.equal(fake.requests.at(-1).params.axes, 'yz')
+    assert.deepEqual(fake.requests.at(-1).params.offset, [0.55, 0, 0.05])
+    const assemble = tools.find((t) => t.name === 'blender_assemble')
+    assert.ok(assemble.parameters.properties.align_by.enum.includes('origin'))
+    assert.match(assemble.parameters.properties.offset.description, /all axes/)
     await tools.find((t) => t.name === 'blender_assemble').execute({ action: 'pivot', name: 'Drone', mode: 'bottom_center' }, {})
     assert.equal(fake.requests.at(-1).params.action, 'pivot')
     await tools.find((t) => t.name === 'blender_export').execute({ preset: 'godot', verify_roundtrip: true }, {})
