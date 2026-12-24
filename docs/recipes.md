@@ -162,3 +162,69 @@
 常见翻车：树长在屋顶上 → avoid_radius 太小；道路被地形埋掉 → 道路 z 抬到 0.05
 或加大 flat_radius；画面发灰 → atmosphere 默认已设 Standard，若被改回 AgX 颜色会变淡；
 视口里看着平 → 切材质预览（Z 键），实色模式不显示光影；导出比例不对 → 场景单位保持米。
+
+## 赛博朋克场景：花海地铁 Bloomline（完整配方）
+
+一句话示例：「用 Blender 搭一个赛博朋克花海地铁站：站台带屏蔽门和发光站名牌、
+一列粉色色带的列车停在轨道上、轨道两侧和站台边铺满发光的粉紫花海、霓虹灯牌、
+深蓝紫夜景氛围，站台低机位渲染给我看。」
+
+先说清边界：这是**风格化复刻**同类场景的构成与氛围（站台+列车+花海+霓虹），
+不是逐帧还原某个原作视频；人物、复杂贴图/海报细节、写实材质不在范围内。
+出片靠的是真实比例 + 发光件 + 氛围光 + 机位，这四样齐了就很像。
+
+### 尺寸表（真实地铁比例，单位米）
+
+- 轨距 1.435，轨面高 0.42（道砟+轨枕+钢轨）；列车宽 2.8、高 3.8、单节长 18；
+- 站台长 60、深 6，台面高 1.47（高出轨面 1.05，与车门地板对齐）；
+- 站台前缘距轨道中心 1.6（车体半宽 1.4 + 0.2 间隙）→ 站台 location y=4.6；
+- 屏蔽门高 2.3、吊顶高约 5.6、拱顶半径 7（罩住轨道+站台，圆心 y=2）。
+
+### 步骤（顺序：轨道→站台→列车→花海→霓虹→氛围→机位）
+
+1. **轨道** `blender_prop kind=track name=Track length=84` ——道砟床、轨枕阵列、
+   双钢轨金属面，轨面 z=0.42。想要第三轨加 `third_rail=true`。
+2. **站台** `blender_prop kind=station_platform name=Platform location=[0,4.6,0]
+   length=60 sign_text="花海站 BLOOMLINE" accent_color=#ff4fa3`
+   ——屏蔽门玻璃+顶部霓虹灯带、黄警戒线、立柱、吊顶灯带、广告灯箱、
+   双面发光站名牌、长椅，自带粉/白/青三盏点光。地面先铺一块深色大平面
+   （`blender_create_primitive kind=plane` scale 到 90×30，材质 #1a1d26）
+   接住花海和阴影，不然花浮在虚空里。
+3. **列车** `blender_prop kind=train name=Train location=[-2,0,0.42] cars=3
+   accent_color=#ff4fa3 sign_text=BLOOMLINE` ——原点在轨面所以 z=0.42；
+   发光车窗带、车门、转向架轮对、受电弓、车头流线+车灯+目的地牌。
+   车头朝 +X；想让列车「进站」感，车头探出站台一端（x 偏移 +6 左右）。
+4. **花海**（点缀层放大版，粉/紫/白发光花）：
+   - 源：`blender_prop kind=flower name=GlowFlower location=[0,0,-50] glow=true
+     height=0.55`（glow 花瓣自带 Emission，散布换色仍保持发光）；
+   - 轨道外侧花带：`blender_scatter source=GlowFlower count=900 center=[0,-4.5,0]
+     area_size=[76,5] align_ground=false seed=12 scale_range=[0.9,1.9]`；
+   - 站台边花带：`blender_scatter source=GlowFlower count=500 center=[0,1.9,1.47]
+     area_size=[58,0.9] align_ground=false seed=13 scale_range=[0.7,1.3]`
+     （z=台面高，花沿屏蔽门前一线铺开，是画面记忆点）；
+   - 再散布普通花/草打底：`kind=flower glow=false` 与 `kind=grass` 各几百株
+     混在发光花之间，避免满屏一个亮度。总量控制在 2000 株内，
+     超了视口明显变卡（上限 5000 是给渲染机留的）。
+5. **霓虹灯牌** `blender_prop kind=neon_sign text="花海地铁 BLOOMLINE"
+   color=#ff4fa3 size=1.3 location=[-16,7.6,2.2]` 挂站台后墙上方；
+   再一块青色 `text="赛博朋克 CYBER" color=#22d3ee location=[16,7.6,2.2]`
+   粉青对撞是赛博感核心。中文等字自动加载系统字体，无中文字体时退默认字体。
+6. **拱顶（可选，地下站氛围）** `blender_prop kind=tunnel_arch length=76
+   radius=7.5 location=[0,2,0] accent_color=#22d3ee` ——半圆柱壳+发光环。
+   开放式地面站就跳过，换 `blender_atmosphere preset=bloom_dusk` 走黄昏花海版。
+7. **氛围** `blender_atmosphere preset=cyberpunk` ——深蓝紫环境、粉/青/紫
+   霓虹点光、紫雾、Standard 保饱和。黄昏版用 `preset=bloom_dusk`。
+8. **机位与自检**：站台低机位沿轨道透视最出片——相机放站台一端
+   （x≈-26, y≈3.2, z≈2.0）朝 +X 望向列车与花海，焦段偏广角；
+   `blender_render_view views=["iso","front"]` 先看整体与站台面，
+   再按上面机位单独渲染一张。检查：列车轮底是否贴轨面（z=0.42）、
+   车门与屏蔽门是否大致对位、花是否穿进轨道/站台台体、站名牌字是否完整。
+9. **导出** `blender_export preset=godot`（GLB 保留发光材质与顶点色）；
+   雾与霓虹点光是 Blender 侧氛围，引擎里需重设，导出前心里有数。
+
+常见翻车：列车悬空/沉轨 → train location z 没给 0.42；站台与列车重叠 →
+站台 y 不是 4.6（depth 改了要按 y=1.6+depth/2 重算）；花海一片死亮 →
+发光花与普通花/草混散、glow_strength 降到 1.0–1.4；站名牌变方块 →
+系统无中文字体，sign_text 改拼音/英文或装 Noto Sans CJK；画面发灰 →
+atmosphere 已设 Standard，别切回 AgX；视口里没霓虹感 → 切材质预览（Z 键），
+实色模式不显示发光与光影。
