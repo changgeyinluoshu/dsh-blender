@@ -13,7 +13,7 @@ import json
 import math
 import traceback as _traceback
 
-BRIDGE_VERSION = "0.3.0"
+BRIDGE_VERSION = "0.4.0"
 PROTOCOL_VERSION = 1
 DEFAULT_PORT = 9880
 DEFAULT_HOST = "127.0.0.1"
