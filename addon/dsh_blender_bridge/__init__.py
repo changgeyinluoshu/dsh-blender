@@ -11,7 +11,7 @@ Blender 主线程执行（socket 线程只做收发与排队）。
 bl_info = {
     "name": "DSH Blender Bridge",
     "author": "dsh-blender-studio contributors",
-    "version": (0, 4, 0),
+    "version": (0, 5, 0),
     "blender": (3, 6, 0),
     "location": "View3D > Sidebar > DSH",
     "description": "Let DeepSeek Harness (DSH) agents model in Blender: primitives, mesh edits, modifiers, booleans, materials, renders and exports.",
