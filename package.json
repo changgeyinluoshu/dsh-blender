@@ -1,6 +1,6 @@
 {
   "name": "dsh-blender-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Give DeepSeek Harness agents live control of Blender: create and edit meshes, apply modifiers and booleans, build materials, render previews and export models (GLB/FBX/OBJ/STL) straight from the chat. Ships the Blender-side bridge add-on.",
   "type": "module",
   "main": "lib/index.js",
