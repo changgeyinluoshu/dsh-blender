@@ -2,6 +2,21 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.6.1
+
+双涵道巡检机实测修复（用户本机 WorkBuddy + Blender 5.2.2 踩坑反馈；
+成品工序本身验证通过：QA 0 非流形、UV 覆盖率 0.500–0.802、
+Godot GLB 回导 tri_diff=0 / dim_error=0.0）：
+
+- **assemble 按轴心对齐**：新增 `align_by=origin`，以对象轴心为对齐参考点。
+  三叶桨包围盒中心≠旋转轴心（差约 0.035m），按 bbox 对齐会偏心；
+  桨叶/轮子等旋转件用 origin，配方已同步；
+- **assemble offset 语义修复**：offset 独立于 axes 生效（axes 只决定对齐
+  哪些轴，offset 三轴都加）。此前 axes=yz 时 offset 的 x 被连带跳过；
+- **render 返回实际分辨率**：`resolution` 改为本次实际渲染像素
+  （设置×百分比），另加 `resolution_setting` / `resolution_percentage` /
+  `restored_resolution`，此前返回的是恢复后的场景设置（如 1920×1080）。
+
 ## 0.6.0
 
 把 3D 美术经验做成 Skill + 成品工序工具（29 → 33 个工具），
