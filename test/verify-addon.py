@@ -61,7 +61,7 @@ def main():
 
     module = __import__(NAME)
     check("bl_info present", getattr(module, "bl_info", {}).get("name") == "DSH Blender Bridge")
-    check("bridge version exported", module.protocol.BRIDGE_VERSION == "0.6.0")
+    check("bridge version exported", module.protocol.BRIDGE_VERSION == "0.6.1")
     check("command registry non-empty", len(module.registry.command_names()) >= 25, len(module.registry.command_names()))
 
     # 用偏好设置的启用路径（与用户在界面上勾选一致），这样才会创建偏好设置条目。
