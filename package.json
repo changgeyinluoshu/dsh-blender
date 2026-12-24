@@ -1,6 +1,6 @@
 {
   "name": "dsh-blender-studio",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Give AI agents (DSH, Doubao, WorkBuddy, Claude, Cursor, ChatGPT via remote MCP) live control of Blender: modeling, low-poly game scenes (terrain/scatter/props/atmosphere), render previews and engine export presets. Ships the Blender-side bridge add-on and a zero-dependency MCP server.",
   "type": "module",
   "main": "lib/index.js",
@@ -38,7 +38,8 @@
     "!addon/**/*.pyc",
     "mcp",
     "docs/multi-agent.md",
-    "docs/recipes.md"
+    "docs/recipes.md",
+    "skill"
   ],
   "exports": {
     ".": "./lib/index.js",
