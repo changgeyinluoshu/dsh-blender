@@ -33,6 +33,7 @@ def _ensure_loaded():
     _LOADED = True
     # 这些模块仅为了副作用（装饰器注册）而导入。
     import dsh_ops_scene  # noqa: F401
+    import dsh_ops_model  # noqa: F401
     import dsh_ops_mesh  # noqa: F401
     import dsh_ops_look  # noqa: F401
     import dsh_ops_io  # noqa: F401
