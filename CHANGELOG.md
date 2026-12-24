@@ -2,6 +2,28 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.6.0
+
+把 3D 美术经验做成 Skill + 成品工序工具（29 → 33 个工具），
+参考 arjun988/blender-skills、EL4CTEO/blender-skills、
+majidmanzarpour/blender-game-skills、digitalkeed/blender-agent-skills
+（均 MIT，只借鉴结构与经验要点）：
+
+- **Skill**：新增 `skill/SKILL.md`（Agent Skill 格式）——参考图拆解、
+  尺寸表/面数预算、建模路线选择、大形→细节、精细感清单、成品工序、
+  参考图三轮迭代、证据优先评审、LOD/命名规范、翻车修法、交付模板；
+  README 增加安装说明；
+- **成品工序工具**：`blender_mesh_qa`（三角面/非流形/边界/松散/零面积/
+  法线一致性/n-gon/UV/材质/包围盒 + 中文问题清单 + 面数预算检查）、
+  `blender_decimate`（按目标三角面二分试算减面，collapse/planar 两模式，
+  报告减幅）、`blender_uv_unwrap`（smart/cube/cylinder/sphere +
+  覆盖率/岛数）、`blender_assemble`（包围盒对齐 on_top/center/min/max、
+  贴地、枢轴底部中心）；
+- **导出回导验证**：`blender_export verify_roundtrip=true` 导出后自动导回
+  核对对象数/三角面/尺寸误差/材质数，临时对象清理干净；
+- **配方**：`docs/recipes.md` 新增「从粗模到成品」完整工序
+  （双涵道巡检机示例：装配→QA→减面 9,664→2,500 量级→UV→回导）。
+
 ## 0.5.1
 
 花海地铁实测修复（用户本机 WorkBuddy + Blender 5.2.2 踩坑反馈）：
