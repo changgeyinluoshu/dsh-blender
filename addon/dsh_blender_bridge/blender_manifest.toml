@@ -3,7 +3,7 @@
 # 旧版 Blender（3.6–4.1）会忽略它，改用 __init__.py 里的 bl_info。
 schema_version = "1.0.0"
 id = "dsh_blender_bridge"
-version = "0.5.0"
+version = "0.5.1"
 name = "DSH Blender Bridge"
 tagline = "Let DeepSeek Harness (DSH) agents model in Blender"
 maintainer = "dsh-blender-studio contributors"
