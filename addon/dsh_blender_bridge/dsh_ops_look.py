@@ -481,7 +481,8 @@ def render_image(server, params):
             single["camera"] = "auto"
             single["_direction"] = VIEW_DIRECTIONS[key]
             result = render_image(server, single)
-            rendered.append({"view": key, "path": result["path"], "bytes": result["bytes"]})
+            rendered.append({"view": key, "path": result["path"], "bytes": result["bytes"],
+                             "resolution": result.get("resolution")})
         return {
             "views": rendered,
             "paths": [item["path"] for item in rendered],
@@ -539,6 +540,12 @@ def render_image(server, params):
     image_settings = render.image_settings
     previous_format = image_settings.file_format
     image_settings.file_format = "PNG"
+    # 本次实际渲染分辨率（设置值×百分比），必须在 finally 恢复原设置前记录；
+    # v0.6.0 返回的是恢复后的场景分辨率（如 1920×1080），会误导调用方。
+    actual_resolution = [max(1, round(render.resolution_x * render.resolution_percentage / 100)),
+                         max(1, round(render.resolution_y * render.resolution_percentage / 100))]
+    resolution_setting = [render.resolution_x, render.resolution_y]
+    resolution_percentage_used = render.resolution_percentage
     started = time.time()
     try:
         bpy.ops.render.render(write_still=True)
@@ -569,7 +576,11 @@ def render_image(server, params):
         "path": filepath,
         "bytes": size,
         "engine": original["engine"] if not params.get("engine") else str(params["engine"]),
-        "resolution": [render.resolution_x, render.resolution_y],
+        "resolution": actual_resolution,
+        "resolution_setting": resolution_setting,
+        "resolution_percentage": resolution_percentage_used,
+        "restored_resolution": [original["resolution_x"], original["resolution_y"]],
+        "resolution_hint": "resolution 是本次实际渲染像素（设置×百分比）；restored_resolution 是渲染后已恢复的场景原设置。",
         "camera": camera.name,
         "framed": frame_info,
         "seconds": round(time.time() - started, 2),
