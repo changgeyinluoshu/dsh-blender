@@ -110,39 +110,55 @@
 - 「建一辆红色小汽车，风格化一点没关系，轮子要贴地」
 - 「盖一栋小房子，有门有窗有烟囱，傍晚的感觉」
 
-## 游戏场景：低多边形村庄（完整配方）
+## 游戏场景：低多边形村庄（精致版完整配方）
 
-一句话示例：「用 Blender 搭一个低多边形游戏村庄：起伏地形、一条土路、五栋房子、
-散布松树和石头，黄昏光照，渲染给我看，再导出 Godot 用的 GLB。」
+一句话示例：「用 Blender 搭一个精致的低多边形游戏村庄：起伏地形、一条土路、五栋
+配色不同的房子、散布松树石头和草花，黄昏光照，渲染给我看，再导出 Godot 用的 GLB。」
 
-按这个顺序走（顺序重要：地形先行，散布才能贴地）：
+### 精致感清单（粗糙场景 vs 精致场景的分界，逐项打勾）
 
-1. **地形** `blender_terrain size=60 resolution=48 height=4 flat_radius=13 seed=7`
-   ——中心压平放村庄，四周起伏，按高度分色（沙/草/岩/雪）。
-2. **道路** `blender_prop kind=road points=[[-28,0,0.02],[-10,2,0.02],[8,-2,0.02],[28,0,0.02]] width=3.5`
-   ——折线带状路面，略高于地面防穿插。
-3. **房子**×5 `blender_prop kind=house`，沿路两侧错开：
-   `location=[-9,6,0] rotation_z=170`、`[-3,-7,0] rotation_z=10`、`[4,7,0] rotation_z=185`、
-   `[10,-6,0] rotation_z=-8`、`[0,11,0] rotation_z=160`；wall_color/roof_color 每栋换一档
-   （奶油/浅蓝/浅粉墙 + 红/棕/灰蓝屋顶），width 4.5–6、wall_height 2.6–3.2 微调。
+1. **变化**：每棵树/每栋房子 seed 不同（配色、层数、朝向、大小全变），散布开
+   `vary_color` + 倾斜——同色同形复制粘贴是廉价感头号来源；
+2. **细节件**：烟囱、窗框、窗台、台阶、屋檐、路灯横臂——小件决定精致度，
+   `blender_prop` 默认已带，别关 `details`；
+3. **地面过渡**：地形顶点色平滑渐变 + 陡坡露岩，不要大块纯色硬分界；
+4. **点缀层**：草丛几百株 + 小花几十朵 + 路边石，地面立刻「活」起来；
+5. **光影氛围**：黄昏低角度太阳拉长阴影，视口切材质预览看效果
+   （实色模式永远是平的，别拿它判断精致度）。
+
+### 步骤（顺序重要：地形先行，散布才能贴地）
+
+1. **地形** `blender_terrain size=60 resolution=64 height=4 flat_radius=13 seed=7`
+   ——中心压平，顶点色按高度+坡度平滑过渡。海岛村用 `shape=island`。
+2. **道路** `blender_prop kind=road points=[[-28,0,0.02],[-10,2,0.02],[8,-2,0.02],[28,0,0.02]] width=3.5 seed=4`
+   ——自带路肩、双车辙、路边石。
+3. **房子**×5 `blender_prop kind=house`，沿路两侧错开，**每栋 seed 不同**自动换配色：
+   `location=[-9,6,0] rotation_z=170 seed=11`、`[-3,-7,0] rotation_z=10 seed=23`、
+   `[4,7,0] rotation_z=185 seed=37`、`[10,-6,0] rotation_z=-8 seed=41`、
+   `[0,11,0] rotation_z=160 seed=53`；width 4.5–6、wall_height 2.6–3.2 微调。
    正面（门窗）在 -Y 侧，rotation_z 让正面朝路。
-4. **路灯**×4 `blender_prop kind=lamp location=[-12,2.5,0]` 等沿路布点，黄昏场景灯光点亮。
-5. **围栏** `blender_prop kind=fence location=[-3,-10,0] length=8` 给一栋房子围院子。
-6. **散布植被**：先 `blender_prop kind=tree name=Tree location=[0,0,-50]`（藏到地下当源对象，
-   或建完移到散布区外），再
-   `blender_scatter source=Tree count=140 area_radius=28 avoid_radius=14 seed=3`
-   ——避开村庄中心、射线贴地、随机缩放旋转、linked 共享网格。
-   石头同理：`blender_prop kind=rock name=Rock` 后
-   `blender_scatter source=Rock count=60 area_radius=26 avoid_radius=12 seed=5 collection=Props`。
-7. **氛围** `blender_atmosphere preset=sunset`（或 day/night/overcast）。
-8. **自检** `blender_render_view views=["iso","top"]`：iso 看整体氛围，top 查布局
-   （房子有没有压路、树有没有长进屋里）；有问题调 avoid_radius/位置重散布。
-9. **导出** `blender_export preset=godot`（GLB）/ `preset=unity`（FBX）/ `preset=unreal`（FBX 三角化）。
+4. **路灯**×4 `blender_prop kind=lamp location=[-12,2.5,0] rotation_z=-90` 等沿路布点，
+   横臂朝路（rotation_z 调方向），黄昏场景灯光点亮。
+5. **围栏** `blender_prop kind=fence location=[-3,-10,0] length=8 seed=6` 围院子。
+6. **散布植被**：先建源对象藏到地下，再散布（默认逐个换色+倾斜）：
+   - 树：`blender_prop kind=tree name=Tree location=[0,0,-50] seed=2` →
+     `blender_scatter source=Tree count=140 area_radius=28 avoid_radius=14 seed=3`；
+     想要秋色林再建一棵 `variant=autumn` 的源散布 40 棵点缀；
+   - 石头：`blender_prop kind=rock name=Rock location=[0,0,-50]` →
+     `blender_scatter source=Rock count=60 area_radius=26 avoid_radius=12 seed=5 collection=Props`；
+   - **点缀层**：`blender_prop kind=grass name=Grass location=[0,0,-50]` →
+     `blender_scatter source=Grass count=500 area_radius=27 avoid_radius=6 seed=8 scale_range=[0.7,1.6]`；
+     `blender_prop kind=flower name=Flower location=[0,0,-50]` →
+     `blender_scatter source=Flower count=90 area_radius=24 avoid_radius=7 seed=9`。
+7. **氛围** `blender_atmosphere preset=sunset`（9° 低太阳长阴影 + 暖雾 + Standard 保饱和）。
+8. **自检** `blender_render_view views=["iso","top"]`：iso 看氛围与阴影，top 查布局
+   （房子压路、树长进屋里）；有问题调 avoid_radius/位置重散布。至少迭代一轮。
+9. **导出** `blender_export preset=godot`（GLB，顶点色保留）/ `preset=unity` / `preset=unreal`。
 
-组织约定：对象自动进 Terrain / Buildings / Props / Vegetation / Lighting 集合，
-引擎里可按集合分层。散布默认 linked 共享网格——Blender 里改源树全森林跟着变，
-导出 GLB 时展开为独立节点，几百棵树文件体积可控，上千棵请考虑引擎侧实例化。
+组织约定：对象自动进 Terrain / Buildings / Props / Vegetation / Lighting 集合。
+散布默认 linked 共享网格 + OBJECT 链接材质逐个换色——改源树全森林跟着变，
+导出 GLB 展开为独立节点；草花几百株面数很低，文件体积可控，上千请考虑引擎实例化。
 
-常见翻车：树长在屋顶上 → avoid_radius 太小或房子在平坦区外；道路被地形埋掉 →
-道路 z 抬高到 0.05 或加大 flat_radius；黄昏太暗 → atmosphere 换 day 或加 sun_energy；
-导出到引擎比例不对 → 确认场景单位为米，preset 已处理轴向，引擎导入缩放保持 1。
+常见翻车：树长在屋顶上 → avoid_radius 太小；道路被地形埋掉 → 道路 z 抬到 0.05
+或加大 flat_radius；画面发灰 → atmosphere 默认已设 Standard，若被改回 AgX 颜色会变淡；
+视口里看着平 → 切材质预览（Z 键），实色模式不显示光影；导出比例不对 → 场景单位保持米。
