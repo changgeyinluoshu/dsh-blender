@@ -1,4 +1,9 @@
-"""游戏场景命令：地形、散布、低多边形资产、氛围预设（v0.4 精致化）。
+"""游戏场景命令：地形、散布、低多边形资产、氛围预设（v0.5 花海地铁）。
+
+v0.5 新增赛博朋克地铁场景资产：station_platform（站台/屏蔽门/发光站名牌）、
+train（多节列车）、track（钢轨/轨枕/道砟）、neon_sign（霓虹灯牌）、
+tunnel_arch（拱顶隧道），flower 支持 glow 发光花海，atmosphere 新增
+cyberpunk / bloom_dusk 预设。组合配方见 docs/recipes.md「花海地铁」。
 
 目标是「一句话搭一个精致的 low-poly 游戏场景」。精致感来自四件事：
 变化（每棵树/每栋房子大小、色相、朝向都不同）、细节件（烟囱、窗框、
@@ -9,6 +14,7 @@
 """
 
 import math
+import os
 import random
 
 import bpy  # type: ignore[import-not-found]
@@ -24,6 +30,7 @@ COLLECTIONS = {
     "prop": "Props",
     "vegetation": "Vegetation",
     "lighting": "Lighting",
+    "transit": "Transit",
 }
 
 # ------------------------------------------------------------------ 色板
@@ -37,7 +44,11 @@ ROCKS = ["#8a8378", "#7d766c", "#99917f", "#6f6a63", "#a39a8a"]
 WALLS = ["#f2e3c6", "#f6ead2", "#f3d9c8", "#e8dcc4", "#dfe8dd", "#f2d7da"]
 ROOFS = ["#b5523c", "#a34a38", "#8c4a3a", "#5d6d5a", "#4a5560", "#7a4a35"]
 GRASSES = ["#5da24a", "#6fb356", "#4c8f3f", "#87b84e"]
-FLOWER_PETALS = ["#e88bb0", "#f2c14e", "#ffffff", "#b388eb", "#f28b82"]
+FLOWER_PETALS = ["#ff8fc7", "#f7a8d8", "#c792ff", "#ffffff", "#ff6fae",
+                 "#e88bb0", "#b388eb", "#ffd6ec", "#f2c14e"]
+# 赛博花海：粉/紫/白为主，发光花瓣从这组抽
+FLOWER_GLOW = ["#ff6fae", "#ff8fc7", "#c792ff", "#9d7bff", "#ffffff", "#ffd6ec"]
+NEON_COLORS = ["#ff4fa3", "#22d3ee", "#a78bfa", "#f472b6", "#38bdf8"]
 
 
 def _hex_linear(hex_color):
@@ -64,6 +75,97 @@ def _pool_material(prefix, palette, rng, explicit=None):
     """从色板随机取一色（或用显式颜色），材质名带色号以便复用。"""
     color = explicit or rng.choice(palette)
     return _material(f"LP_{prefix}_{str(color).lstrip('#')}", color)
+
+
+def _emissive_material(hex_color, strength=2.0, prefix="Emissive"):
+    """发光材质（霓虹/灯带/发光花瓣）：同色同强度复用，材质不爆炸。"""
+    name = f"LP_{prefix}_{str(hex_color).lstrip('#')}_{strength:g}"
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf is not None:
+            linear = _hex_linear(hex_color)
+            bsdf.inputs["Base Color"].default_value = (*linear, 1.0)
+            for key in ("Emission Color", "Emission"):  # 4.x / 3.x 输入名不同
+                if key in bsdf.inputs:
+                    bsdf.inputs[key].default_value = (*linear, 1.0)
+                    break
+            if "Emission Strength" in bsdf.inputs:
+                bsdf.inputs["Emission Strength"].default_value = float(strength)
+            if "Roughness" in bsdf.inputs:
+                bsdf.inputs["Roughness"].default_value = 0.4
+    return mat
+
+
+def _glass_material(hex_color="#9fd8e8", alpha=0.32):
+    """半透明玻璃（屏蔽门/车窗）：Eevee 透明混合，属性存在才设。"""
+    name = f"LP_Glass_{str(hex_color).lstrip('#')}_{alpha:g}"
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf is not None:
+            bsdf.inputs["Base Color"].default_value = (*_hex_linear(hex_color), 1.0)
+            if "Alpha" in bsdf.inputs:
+                bsdf.inputs["Alpha"].default_value = alpha
+            if "Roughness" in bsdf.inputs:
+                bsdf.inputs["Roughness"].default_value = 0.12
+            if "Metallic" in bsdf.inputs:
+                bsdf.inputs["Metallic"].default_value = 0.1
+        for attr, value in (("blend_method", "BLEND"), ("surface_render_method", "BLENDED"),
+                            ("use_transparency_overlap", False)):
+            if hasattr(mat, attr):
+                try:
+                    setattr(mat, attr, value)
+                except Exception:
+                    pass
+    return mat
+
+
+def _metal_material(hex_color="#8f979e", roughness=0.35):
+    name = f"LP_Metal_{str(hex_color).lstrip('#')}"
+    mat = _material(name, hex_color, roughness=roughness)
+    bsdf = mat.node_tree.nodes.get("Principled BSDF") if mat.use_nodes else None
+    if bsdf is not None and "Metallic" in bsdf.inputs:
+        bsdf.inputs["Metallic"].default_value = 0.85
+    return mat
+
+
+_CJK_FONT = None
+_CJK_FONT_TRIED = False
+
+
+def _cjk_font():
+    """找系统中文等字体：Blender 默认字体没有汉字，站名牌会变方块。
+
+    按 Windows/macOS/Linux 常见路径探测，找不到返回 None（调用方用默认
+    字体，英文/拼音仍可显示）。结果缓存，整个会话只找一次。
+    """
+    global _CJK_FONT, _CJK_FONT_TRIED
+    if _CJK_FONT_TRIED:
+        return _CJK_FONT
+    _CJK_FONT_TRIED = True
+    candidates = [
+        "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/simsun.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                _CJK_FONT = bpy.data.fonts.load(path)
+                break
+            except Exception:
+                continue
+    return _CJK_FONT
 
 
 def _vertex_color_material(name="LP_VertexColor"):
@@ -155,6 +257,59 @@ def _ico(name, location, radius, material, collection_key="vegetation", subdivis
     obj.scale = scale
     obj.data.materials.append(material)
     return _finish(_flat(obj), collection_key, name)
+
+
+def _mesh_obj(name, verts, faces, material, collection_key="prop", location=(0.0, 0.0, 0.0)):
+    """手工网格部件（屋顶/道砟/拱顶等棱柱壳体）。"""
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.location = location
+    if material is not None:
+        mesh.materials.append(material)
+    return _finish(_flat(obj), collection_key, name)
+
+
+def _text_part(name, text, location, size, material, collection_key="transit",
+               rotation=(math.pi / 2, 0.0, 0.0), extrude=0.03):
+    """发光字部件：FONT 曲线转网格后才能和其它部件 join。
+
+    默认 rotation 让文字立在 XZ 平面、朝 -Y（站台/招牌正面约定）；
+    朝 +Y 用 rotation=(pi/2, 0, pi)。自动加载系统中文等字体。
+    """
+    curve = bpy.data.curves.new(name, type="FONT")
+    curve.body = str(text)
+    curve.size = float(size)
+    curve.align_x = "CENTER"
+    curve.align_y = "CENTER"
+    curve.extrude = float(extrude)
+    font = _cjk_font()
+    if font is not None:
+        curve.font = font
+    obj = bpy.data.objects.new(name, curve)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.location = location
+    obj.rotation_euler = rotation
+    if material is not None:
+        curve.materials.append(material)
+    helpers.select_only([obj], active=obj)
+    helpers.set_mode("OBJECT")
+    bpy.ops.object.convert(target="MESH")
+    obj = bpy.context.view_layer.objects.active
+    return _finish(obj, collection_key, name)
+
+
+def _point_light(name, location, color, energy, collection_key="lighting"):
+    data = bpy.data.lights.new(name, type="POINT")
+    data.energy = float(energy)
+    data.color = color
+    data.shadow_soft_size = 0.4
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.location = location
+    return _finish(obj, collection_key, name)
 
 
 def _reset_origin(obj):
@@ -473,12 +628,347 @@ def _ribbon(name, pts, width, z_offset, colors, collection_key="terrain"):
     return _finish(_flat(obj), collection_key, name)
 
 
+# ------------------------------------------------------------------ 花海地铁（v0.5）
+# 坐标约定：轨道/列车/站台长轴沿 X；站台正面朝 -Y（临轨道侧），
+# 列车正面（车头）朝 +X。真实比例：轨距 1.435、车宽 2.8、车高 3.8、
+# 站台面高出轨面约 1.05。track 原点在地面（轨面 z≈0.42），train 原点
+# 在轨面（轮底 z=0），station_platform 原点在站台面下方地面、台面
+# z=height（默认 1.47 ≈ 轨面 0.42 + 1.05）。
+
+
+def _track(name, params, rng, scale):
+    length = float(params.get("length") or 80.0) * scale
+    gauge = float(params.get("gauge") or 1.435) * scale
+    parts = []
+    if params.get("ballast", True) is not False:
+        # 道砟床：梯形棱柱，顶宽 3.2、底宽 4.2、高 0.15
+        hw_t, hw_b, hl = 1.6 * scale, 2.1 * scale, length / 2
+        verts = [(-hl, -hw_b, 0), (hl, -hw_b, 0), (hl, hw_b, 0), (-hl, hw_b, 0),
+                 (-hl, -hw_t, 0.15 * scale), (hl, -hw_t, 0.15 * scale),
+                 (hl, hw_t, 0.15 * scale), (-hl, hw_t, 0.15 * scale)]
+        faces = [(0, 1, 5, 4), (3, 2, 6, 7), (4, 5, 6, 7), (0, 4, 7, 3), (1, 2, 6, 5)]
+        parts.append(_mesh_obj(f"{name}_ballast", verts, faces,
+                               _material("LP_Ballast", "#4a4540", roughness=1.0), "transit"))
+        # 道砟碎石点缀
+        for i in range(min(90, int(length))):
+            r = rng.uniform(0.05, 0.13) * scale
+            parts.append(_ico(f"{name}_stone{i}",
+                              (rng.uniform(-hl, hl), rng.uniform(-1.7, 1.7) * scale, 0.15 * scale),
+                              r, _pool_material("Rock", ROCKS, rng), "transit",
+                              scale=(1.0, rng.uniform(0.8, 1.1), 0.6)))
+    if params.get("sleepers", True) is not False:
+        sleeper_mat = _material("LP_Sleeper", "#3d332a", roughness=1.0)
+        count = max(2, int(length / (0.65 * scale)))
+        for i in range(count):
+            x = -length / 2 + length * (i + 0.5) / count
+            parts.append(_box(f"{name}_sleeper{i}", (x, 0, 0.215 * scale),
+                              (0.24 * scale, 2.5 * scale, 0.13 * scale), sleeper_mat, "transit",
+                              rotation=(0, 0, rng.uniform(-0.01, 0.01))))
+    rail_mat = _metal_material("#b8c0c8", roughness=0.25)
+    for side in (-1, 1):  # 双钢轨：轨头亮面，轨面 z=0.42
+        parts.append(_box(f"{name}_rail{side}", (0, side * gauge / 2, 0.35 * scale),
+                          (length, 0.07 * scale, 0.14 * scale), rail_mat, "transit"))
+        parts.append(_box(f"{name}_railfoot{side}", (0, side * gauge / 2, 0.29 * scale),
+                          (length, 0.14 * scale, 0.02 * scale), rail_mat, "transit"))
+    if params.get("third_rail"):
+        parts.append(_box(f"{name}_thirdrail", (0, gauge / 2 + 0.55 * scale, 0.32 * scale),
+                          (length, 0.09 * scale, 0.08 * scale),
+                          _material("LP_ThirdRail", "#c9a227"), "transit"))
+    return parts, "transit", {"rail_top_z": round(0.42 * scale, 3), "length": length, "gauge": gauge}
+
+
+def _train(name, params, rng, scale):
+    cars = max(1, min(int(params.get("cars") or 3), 8))
+    car_len = float(params.get("car_length") or 18.0) * scale
+    gap = 0.6 * scale
+    total = cars * car_len + (cars - 1) * gap
+    body_mat = _material(f"LP_TrainBody_{str(params.get('color') or '#dfe6ee').lstrip('#')}",
+                         str(params.get("color") or "#dfe6ee"), roughness=0.35)
+    accent = str(params.get("accent_color") or "#ff4fa3")
+    accent_mat = _emissive_material(accent, 1.6, prefix="TrainStripe")
+    dark_mat = _material("LP_TrainDark", "#23272e", roughness=0.7)
+    window_mat = _emissive_material(str(params.get("window_color") or "#ffd9a0"), 1.8,
+                                    prefix="TrainWindow")
+    glass_dark = _glass_material("#1c2b3a", alpha=0.85)
+    parts = []
+    width, floor_z, roof_z = 2.8 * scale, 1.05 * scale, 3.8 * scale
+    for car in range(cars):
+        cx = -total / 2 + car_len / 2 + car * (car_len + gap)
+        tag = f"{name}_car{car}"
+        # 车体 + 椭圆车顶 + 下裙
+        parts.append(_box(f"{tag}_body", (cx, 0, (floor_z + 3.25 * scale) / 2),
+                          (car_len, width, 3.25 * scale - floor_z), body_mat, "transit"))
+        roof = _cylinder(f"{tag}_roof", (cx, 0, 3.25 * scale), width / 2, car_len,
+                         body_mat, "transit", vertices=16, rotation=(0, math.pi / 2, 0))
+        # 圆柱绕 Y 转 90° 后局部 X 映射世界 Z：压 local X 才是压低车顶弧高
+        roof.scale = (0.38, 1.0, 1.0)
+        parts.append(roof)
+        parts.append(_box(f"{tag}_skirt", (cx, 0, 0.72 * scale),
+                          (car_len * 0.96, width * 0.88, 0.7 * scale), dark_mat, "transit"))
+        for side in (-1, 1):
+            sy = side * (width / 2 + 0.012 * scale)
+            # 发光车窗带 + 窗柱分隔
+            parts.append(_box(f"{tag}_windows{side}", (cx, sy, 2.45 * scale),
+                              (car_len * 0.92, 0.03 * scale, 0.85 * scale), window_mat, "transit"))
+            pillars = int(car_len / (1.8 * scale))
+            for i in range(pillars + 1):
+                px = cx - car_len * 0.46 + car_len * 0.92 * i / pillars
+                parts.append(_box(f"{tag}_pillar{side}_{i}", (px, sy, 2.45 * scale),
+                                  (0.14 * scale, 0.045 * scale, 0.9 * scale), body_mat, "transit"))
+            # 霓虹色带（窗下）+ 车门（每节 4 对双开门）
+            parts.append(_box(f"{tag}_stripe{side}", (cx, sy, 1.82 * scale),
+                              (car_len * 0.96, 0.03 * scale, 0.22 * scale), accent_mat, "transit"))
+            for d in range(4):
+                dx = cx - car_len * 0.375 + d * car_len * 0.25
+                parts.append(_box(f"{tag}_door{side}_{d}", (dx, sy, 2.02 * scale),
+                                  (1.3 * scale, 0.035 * scale, 1.9 * scale), glass_dark, "transit"))
+                parts.append(_box(f"{tag}_doorseam{side}_{d}", (dx, sy + side * 0.01, 2.02 * scale),
+                                  (0.05 * scale, 0.04 * scale, 1.9 * scale), body_mat, "transit"))
+        # 转向架 + 轮对（轮底 z=0 落在轨面）
+        for bogie in (-1, 1):
+            bx = cx + bogie * car_len * 0.34
+            parts.append(_box(f"{tag}_bogie{bogie}", (bx, 0, 0.48 * scale),
+                              (2.4 * scale, 2.0 * scale, 0.5 * scale), dark_mat, "transit"))
+            for wx in (-0.85, 0.85):
+                for side in (-1, 1):
+                    parts.append(_cylinder(f"{tag}_wheel{bogie}_{wx}_{side}",
+                                           (bx + wx * scale, side * 0.7175 * scale, 0.42 * scale),
+                                           0.42 * scale, 0.1 * scale, _metal_material("#555c63"),
+                                           "transit", vertices=14, rotation=(math.pi / 2, 0, 0)))
+        if car < cars - 1:  # 车间风挡
+            parts.append(_box(f"{tag}_gangway", (cx + car_len / 2 + gap / 2, 0, 2.1 * scale),
+                              (gap, width * 0.8, 2.2 * scale), dark_mat, "transit"))
+    # 车头（+X 端）：流线斜面 + 前挡风玻璃 + 车灯 + 目的地牌
+    front_x = total / 2
+    nose_verts = [(0, -width / 2, floor_z), (0, width / 2, floor_z),
+                  (0, width / 2, 3.25 * scale), (0, -width / 2, 3.25 * scale),
+                  (1.1 * scale, -width * 0.42, floor_z + 0.25 * scale),
+                  (1.1 * scale, width * 0.42, floor_z + 0.25 * scale),
+                  (0.55 * scale, width * 0.46, 3.1 * scale),
+                  (0.55 * scale, -width * 0.46, 3.1 * scale)]
+    nose_faces = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+                  (4, 5, 6, 7), (0, 3, 2, 1)]
+    parts.append(_mesh_obj(f"{name}_nose", nose_verts, nose_faces, body_mat, "transit",
+                           location=(front_x, 0, 0)))
+    parts.append(_box(f"{name}_windshield", (front_x + 0.62 * scale, 0, 2.62 * scale),
+                      (0.06 * scale, width * 0.78, 0.95 * scale), glass_dark, "transit",
+                      rotation=(0, math.radians(-14), 0)))
+    parts.append(_box(f"{name}_frontstripe", (front_x + 1.02 * scale, 0, 1.82 * scale),
+                      (0.06 * scale, width * 0.84, 0.22 * scale), accent_mat, "transit"))
+    for side in (-1, 1):
+        parts.append(_cylinder(f"{name}_headlight{side}",
+                               (front_x + 1.08 * scale, side * width * 0.32, 1.45 * scale),
+                               0.14 * scale, 0.06 * scale,
+                               _emissive_material("#fff3c4", 4.0, prefix="Headlight"),
+                               "transit", vertices=12, rotation=(0, math.pi / 2, 0)))
+        parts.append(_cylinder(f"{name}_taillight{side}",
+                               (-front_x - 0.03 * scale, side * width * 0.32, 1.6 * scale),
+                               0.11 * scale, 0.06 * scale,
+                               _emissive_material("#ff2a3c", 3.0, prefix="Taillight"),
+                               "transit", vertices=12, rotation=(0, math.pi / 2, 0)))
+    sign = str(params.get("sign_text") or "BLOOMLINE")
+    if sign:
+        parts.append(_text_part(f"{name}_dest", sign,
+                                (front_x + 0.72 * scale, 0, 3.32 * scale), 0.34 * scale,
+                                _emissive_material(accent, 3.0, prefix="Neon"), "transit",
+                                rotation=(math.pi / 2, 0, math.pi / 2), extrude=0.015 * scale))
+    # 受电弓（中间车车顶）
+    if params.get("pantograph", True) is not False:
+        px = -total / 2 + car_len / 2 + (cars // 2) * (car_len + gap)
+        for side in (-1, 1):
+            parts.append(_box(f"{name}_panto_arm{side}", (px, side * 0.5 * scale, 4.05 * scale),
+                              (1.5 * scale, 0.06 * scale, 0.06 * scale), dark_mat, "transit",
+                              rotation=(0, math.radians(24 * side), 0)))
+        parts.append(_box(f"{name}_panto_bar", (px, 0, 4.38 * scale),
+                          (0.08 * scale, 1.9 * scale, 0.06 * scale), dark_mat, "transit"))
+    return parts, "transit", {"cars": cars, "total_length": round(total, 2),
+                              "hint_extra": "列车原点在轨面：放在 track 上时 location z=轨面高（默认轨道 0.42）。"}
+
+
+def _station_platform(name, params, rng, scale):
+    length = float(params.get("length") or 60.0) * scale
+    depth = float(params.get("depth") or 6.0) * scale
+    height = float(params.get("height") or 1.47) * scale  # 台面高（轨面 0.42 + 1.05）
+    accent = str(params.get("accent_color") or "#ff4fa3")
+    accent_mat = _emissive_material(accent, 2.2, prefix="Neon")
+    concrete = _material("LP_Platform", str(params.get("color") or "#565d68"), roughness=0.85)
+    dark_mat = _material("LP_StationDark", "#23272e", roughness=0.7)
+    parts = []
+    # 站台台体 + 台面铺装 + 黄色警戒线 + 盲道条
+    parts.append(_box(f"{name}_slab", (0, 0, height / 2), (length, depth, height), concrete, "transit"))
+    parts.append(_box(f"{name}_floor", (0, 0, height + 0.02 * scale),
+                      (length, depth, 0.04 * scale),
+                      _material("LP_PlatformFloor", "#3c424c", roughness=0.6), "transit"))
+    front_y = -depth / 2
+    parts.append(_box(f"{name}_warning", (0, front_y + 0.45 * scale, height + 0.05 * scale),
+                      (length, 0.28 * scale, 0.02 * scale),
+                      _emissive_material("#ffd23e", 0.7, prefix="Warning"), "transit"))
+    parts.append(_box(f"{name}_tactile", (0, front_y + 0.95 * scale, height + 0.05 * scale),
+                      (length, 0.3 * scale, 0.02 * scale),
+                      _material("LP_Tactile", "#c9a227"), "transit"))
+    # 屏蔽门：玻璃幕墙 + 立柱 + 顶部灯带，滑动门位置框线
+    if params.get("screen_doors", True) is not False:
+        door_y = front_y + 0.22 * scale
+        glass = _glass_material("#7fd4e8", alpha=0.30)
+        parts.append(_box(f"{name}_screen_glass", (0, door_y, height + 1.15 * scale),
+                          (length * 0.98, 0.04 * scale, 2.3 * scale), glass, "transit"))
+        parts.append(_box(f"{name}_screen_top", (0, door_y, height + 2.42 * scale),
+                          (length * 0.98, 0.16 * scale, 0.24 * scale), dark_mat, "transit"))
+        parts.append(_box(f"{name}_screen_light", (0, door_y - 0.1 * scale, height + 2.42 * scale),
+                          (length * 0.98, 0.04 * scale, 0.1 * scale), accent_mat, "transit"))
+        parts.append(_box(f"{name}_screen_base", (0, door_y, height + 0.12 * scale),
+                          (length * 0.98, 0.14 * scale, 0.24 * scale), dark_mat, "transit"))
+        segments = max(4, int(length / (3.0 * scale)))
+        for i in range(segments + 1):
+            x = -length * 0.49 + length * 0.98 * i / segments
+            parts.append(_box(f"{name}_mullion{i}", (x, door_y, height + 1.27 * scale),
+                              (0.12 * scale, 0.1 * scale, 2.54 * scale),
+                              _metal_material("#aab4be"), "transit"))
+    # 立柱 + 吊顶/雨棚 + 灯带
+    canopy_z = height + 4.1 * scale
+    if params.get("columns", True) is not False:
+        col_count = max(2, int(length / (10.0 * scale)) + 1)
+        for i in range(col_count):
+            x = -length / 2 + length * i / (col_count - 1)
+            parts.append(_cylinder(f"{name}_column{i}", (x, depth / 2 - 0.9 * scale, (height + canopy_z) / 2),
+                                   0.26 * scale, canopy_z - height,
+                                   _metal_material("#6b7682"), "transit", vertices=12))
+            parts.append(_cylinder(f"{name}_column_ring{i}", (x, depth / 2 - 0.9 * scale, height + 1.6 * scale),
+                                   0.30 * scale, 0.12 * scale, accent_mat, "transit", vertices=12))
+    if params.get("canopy", True) is not False:
+        parts.append(_box(f"{name}_canopy", (0, 0.3 * scale, canopy_z),
+                          (length + 1.0 * scale, depth + 1.6 * scale, 0.18 * scale), dark_mat, "transit"))
+        for strip_y in (-depth * 0.28, depth * 0.22):
+            parts.append(_box(f"{name}_lightstrip{strip_y}", (0, strip_y, canopy_z - 0.12 * scale),
+                              (length * 0.96, 0.18 * scale, 0.05 * scale),
+                              _emissive_material("#cfeaff", 3.2, prefix="CeilingLight"), "transit"))
+        parts.append(_box(f"{name}_canopy_edge", (0, -depth / 2 - 0.45 * scale, canopy_z - 0.05 * scale),
+                          (length + 1.0 * scale, 0.08 * scale, 0.16 * scale), accent_mat, "transit"))
+    # 后墙 + 广告灯箱
+    wall_y = depth / 2 - 0.15 * scale
+    parts.append(_box(f"{name}_backwall", (0, wall_y, height + 1.9 * scale),
+                      (length, 0.3 * scale, 3.8 * scale),
+                      _material("LP_StationWall", "#2c313a", roughness=0.8), "transit"))
+    ad_count = max(0, int(params.get("ad_boxes") if params.get("ad_boxes") is not None else 6))
+    ad_colors = ["#ff8fc7", "#38bdf8", "#a78bfa", "#ffd9a0", "#7dd8c3", "#f472b6"]
+    for i in range(ad_count):
+        x = -length / 2 + length * (i + 0.5) / max(1, ad_count)
+        parts.append(_box(f"{name}_adframe{i}", (x, wall_y - 0.2 * scale, height + 1.9 * scale),
+                          (3.4 * scale, 0.1 * scale, 2.1 * scale), dark_mat, "transit"))
+        parts.append(_box(f"{name}_ad{i}", (x, wall_y - 0.27 * scale, height + 1.9 * scale),
+                          (3.1 * scale, 0.06 * scale, 1.85 * scale),
+                          _emissive_material(ad_colors[i % len(ad_colors)], 1.5, prefix="AdBox"),
+                          "transit"))
+    # 吊挂站名牌（双面发光字）
+    sign_text = str(params.get("sign_text") or "花海站 BLOOMLINE")
+    sign_color = str(params.get("sign_color") or accent)
+    if sign_text:
+        for sx in (-length * 0.28, 0.0, length * 0.28):
+            sign_z = height + 3.1 * scale
+            parts.append(_box(f"{name}_signbox{sx}", (sx, -depth * 0.12, sign_z),
+                              (7.2 * scale, 0.22 * scale, 1.05 * scale), dark_mat, "transit"))
+            parts.append(_box(f"{name}_signtrim{sx}", (sx, -depth * 0.12, sign_z - 0.58 * scale),
+                              (7.2 * scale, 0.24 * scale, 0.07 * scale), accent_mat, "transit"))
+            for side, rot in ((-1, (math.pi / 2, 0, 0)), (1, (math.pi / 2, 0, math.pi))):
+                parts.append(_text_part(f"{name}_sign{sx}_{side}", sign_text,
+                                        (sx, -depth * 0.12 + side * 0.15 * scale, sign_z),
+                                        0.62 * scale,
+                                        _emissive_material(sign_color, 3.2, prefix="Neon"),
+                                        "transit", rotation=rot, extrude=0.02 * scale))
+            for rod_x in (-2.6, 2.6):
+                parts.append(_cylinder(f"{name}_signrod{sx}_{rod_x}",
+                                       (sx + rod_x * scale, -depth * 0.12, (sign_z + canopy_z) / 2),
+                                       0.03 * scale, canopy_z - sign_z, dark_mat, "transit", vertices=6))
+    # 长椅
+    for i in range(max(1, int(length / (12.0 * scale)))):
+        bx = -length / 2 + length * (i + 0.5) / max(1, int(length / (12.0 * scale)))
+        parts.append(_box(f"{name}_bench{i}", (bx, depth / 2 - 1.7 * scale, height + 0.45 * scale),
+                          (2.6 * scale, 0.55 * scale, 0.1 * scale),
+                          _material("LP_Bench", "#8a6a45"), "transit"))
+        for leg_x in (-1.05, 1.05):
+            parts.append(_box(f"{name}_benchleg{i}_{leg_x}",
+                              (bx + leg_x * scale, depth / 2 - 1.7 * scale, height + 0.22 * scale),
+                              (0.12 * scale, 0.5 * scale, 0.44 * scale), dark_mat, "transit"))
+    return parts, "transit", {"length": length, "platform_height": height,
+                              "hint_extra": "站台正面朝 -Y：临轨道时 location y=1.6+depth/2（默认 depth=6 → y=4.6），"
+                                            "台面 z=1.47 与默认轨道+列车对齐。"}
+
+
+def _neon_sign(name, params, rng, scale):
+    text = str(params.get("text") or params.get("sign_text") or "BLOOMLINE")
+    color = str(params.get("color") or "#ff4fa3")
+    size = float(params.get("size") or 1.1) * scale
+    parts = []
+    # 估算牌面宽度：汉字约 1 字宽、拉丁字母约 0.62 字宽
+    units = sum(1.0 if ord(ch) > 0x2E7F else 0.62 for ch in text)
+    board_w = units * size + 0.7 * scale
+    board_h = size * 1.55
+    if params.get("backing", True) is not False:
+        parts.append(_box(f"{name}_board", (0, 0.1 * scale, board_h / 2),
+                          (board_w, 0.14 * scale, board_h),
+                          _material("LP_NeonBoard", "#14161c", roughness=0.6), "transit"))
+        frame_mat = _emissive_material(color, 2.6, prefix="Neon")
+        for edge_z in (0.05 * scale, board_h - 0.05 * scale):
+            parts.append(_box(f"{name}_frame_h{edge_z}", (0, 0.0, edge_z),
+                              (board_w, 0.06 * scale, 0.07 * scale), frame_mat, "transit"))
+        for edge_x in (-board_w / 2 + 0.05 * scale, board_w / 2 - 0.05 * scale):
+            parts.append(_box(f"{name}_frame_v{edge_x}", (edge_x, 0.0, board_h / 2),
+                              (0.07 * scale, 0.06 * scale, board_h), frame_mat, "transit"))
+    parts.append(_text_part(f"{name}_text", text, (0, -0.06 * scale, board_h / 2), size,
+                            _emissive_material(color, float(params.get("glow_strength") or 3.5),
+                                               prefix="Neon"),
+                            "transit", extrude=0.04 * scale))
+    return parts, "transit", {"text": text, "board_width": round(board_w, 2)}
+
+
+def _tunnel_arch(name, params, rng, scale):
+    length = float(params.get("length") or 70.0) * scale
+    radius = float(params.get("radius") or 7.0) * scale
+    segments = 20
+    verts, faces = [], []
+    for x in (-length / 2, length / 2):
+        for i in range(segments + 1):
+            ang = math.pi * i / segments  # 0..pi：+Y 地面 → 拱顶 → -Y 地面
+            verts.append((x, radius * math.cos(ang), radius * math.sin(ang)))
+    for i in range(segments):
+        a, b = i, segments + 1 + i
+        faces.append((a, b, b + 1, a + 1))
+    shell = _mesh_obj(f"{name}_shell", verts, faces,
+                      _material("LP_Tunnel", str(params.get("color") or "#2a2e38"), roughness=0.9),
+                      "transit")
+    # 壳体加厚（solidify 后应用），内壁才有实体感
+    modifier = shell.modifiers.new("thickness", type="SOLIDIFY")
+    modifier.thickness = 0.25 * scale
+    try:
+        helpers.apply_modifier(shell, modifier)
+    except Exception:
+        pass
+    parts = [shell]
+    if params.get("rings", True) is not False:
+        ring_mat = _emissive_material(str(params.get("accent_color") or "#22d3ee"), 2.4,
+                                      prefix="Neon")
+        ring_count = max(2, int(length / (8.0 * scale)))
+        for i in range(ring_count + 1):
+            x = -length / 2 + length * i / ring_count
+            bpy.ops.mesh.primitive_torus_add(major_radius=radius - 0.12 * scale,
+                                             minor_radius=0.055 * scale,
+                                             major_segments=36, minor_segments=6,
+                                             location=(x, 0, 0), rotation=(0, math.pi / 2, 0))
+            ring = bpy.context.view_layer.objects.active
+            ring.data.materials.append(ring_mat)
+            parts.append(_finish(ring, "transit", f"{name}_ring{i}"))
+    return parts, "transit", {"length": length, "radius": radius,
+                              "hint_extra": "拱顶圆心在原点地面：罩住轨道+站台时 location y≈2、radius≥7。"}
+
+
 @registry.command("game.prop")
 def game_prop(server, params):
-    """低多边形游戏资产：tree/rock/house/lamp/fence/road/grass/flower。
+    """低多边形游戏资产：tree/rock/house/lamp/fence/road/grass/flower +
+    花海地铁 station_platform/train/track/neon_sign/tunnel_arch。
 
     通用 location/rotation_z/scale/seed/name；seed 决定配色与形态扰动，
     每栋房子/每棵树换个 seed 就不一样。details=false 可关房子细节件。
+    flower glow=true 为发光花瓣（赛博花海）；地铁资产坐标约定见上方注释。
     """
     kind = str(params.get("kind") or "").lower()
     loc = helpers.as_vector(params.get("location"))
@@ -487,7 +977,7 @@ def game_prop(server, params):
     seed = int(params.get("seed") or 1)
     rng = random.Random(seed * 7919 + sum(ord(c) for c in kind))
     name = str(params.get("name") or kind.capitalize() or "Prop")
-    parts, collection = [], "prop"
+    parts, collection, extra = [], "prop", {}
 
     if kind == "tree":
         parts, collection = _tree(name, params, rng, scale)
@@ -518,16 +1008,24 @@ def game_prop(server, params):
         collection = "vegetation"
     elif kind == "flower":
         h = float(params.get("height") or 0.4) * scale
+        glow = params.get("glow") is True
+        glow_strength = float(params.get("glow_strength") or 1.4)
         parts.append(_cylinder(f"{name}_stem", (0, 0, h / 2), 0.02 * scale, h,
                                _pool_material("Grass", GRASSES, rng), "vegetation", vertices=5))
-        petal_mat = _pool_material("Petal", FLOWER_PETALS, rng, params.get("color"))
+        if glow:  # 发光花瓣：粉/紫/白色板 + Emission，散布换色仍走发光池
+            petal_color = str(params.get("color") or rng.choice(FLOWER_GLOW))
+            petal_mat = _emissive_material(petal_color, glow_strength, prefix="PetalGlow")
+            center_mat = _emissive_material("#ffe9a8", glow_strength, prefix="PetalGlow")
+        else:
+            petal_mat = _pool_material("Petal", FLOWER_PETALS, rng, params.get("color"))
+            center_mat = _material("LP_FlowerCenter", "#f5c542")
         for i in range(5):
             ang = math.tau * i / 5 + rng.uniform(-0.1, 0.1)
             parts.append(_ico(f"{name}_petal{i}",
                               (0.09 * scale * math.cos(ang), 0.09 * scale * math.sin(ang), h),
                               0.075 * scale, petal_mat, "vegetation", scale=(1.0, 1.0, 0.45)))
         parts.append(_ico(f"{name}_center", (0, 0, h + 0.03 * scale), 0.05 * scale,
-                          _material("LP_FlowerCenter", "#f5c542"), "vegetation", scale=(1.0, 1.0, 0.7)))
+                          center_mat, "vegetation", scale=(1.0, 1.0, 0.7)))
         collection = "vegetation"
     elif kind == "lamp":
         h = float(params.get("height") or 3.2) * scale
@@ -632,18 +1130,54 @@ def game_prop(server, params):
         obj = _join(parts, name, collection)
         helpers.select_only([obj], active=obj)
         return {**helpers.describe_object(obj), "kind": kind, "collection": COLLECTIONS[collection]}
+    elif kind == "track":
+        parts, collection, extra = _track(name, params, rng, scale)
+    elif kind == "train":
+        parts, collection, extra = _train(name, params, rng, scale)
+    elif kind == "station_platform":
+        parts, collection, extra = _station_platform(name, params, rng, scale)
+    elif kind == "neon_sign":
+        parts, collection, extra = _neon_sign(name, params, rng, scale)
+    elif kind == "tunnel_arch":
+        parts, collection, extra = _tunnel_arch(name, params, rng, scale)
     else:
         raise protocol.CommandError(
             f"未知 prop kind：{kind}", code="BAD_REQUEST",
-            hint="可用：tree / rock / house / lamp / fence / road / grass / flower",
+            hint="可用：tree / rock / house / lamp / fence / road / grass / flower / "
+                 "station_platform / train / track / neon_sign / tunnel_arch",
         )
 
     obj = _join(parts, name, collection) if len(parts) > 1 else _reset_origin(parts[0])
     obj.location, obj.rotation_euler = loc, (0.0, 0.0, rot)
     if len(parts) == 1 and obj.name != name:
         obj.name = name
+    # 霓虹/站台配真实点光源（Emission 本身不照亮周围，Eevee 需光源补氛围）
+    if params.get("light", True) and kind in ("neon_sign", "station_platform"):
+        cos_r, sin_r = math.cos(rot), math.sin(rot)
+
+        def world_offset(dx, dy, dz):
+            return (loc[0] + dx * cos_r - dy * sin_r,
+                    loc[1] + dx * sin_r + dy * cos_r, loc[2] + dz)
+
+        if kind == "neon_sign":
+            glow_hex = str(params.get("color") or "#ff4fa3")
+            _point_light(f"{name}_light", world_offset(0, -1.2 * scale, 0.8 * scale),
+                         _hex_linear(glow_hex), float(params.get("light_energy") or 60.0))
+        else:
+            length = float(params.get("length") or 60.0) * scale
+            for i, (lx, hex_color) in enumerate(((-length * 0.3, "#ff6fae"),
+                                                 (0.0, "#cfeaff"),
+                                                 (length * 0.3, "#38bdf8"))):
+                _point_light(f"{name}_light{i}", world_offset(lx, -1.0 * scale, 4.6 * scale),
+                             _hex_linear(hex_color),
+                             float(params.get("light_energy") or 500.0))
     helpers.select_only([obj], active=obj)
-    return {**helpers.describe_object(obj), "kind": kind, "collection": COLLECTIONS[collection]}
+    result = {**helpers.describe_object(obj), "kind": kind, "collection": COLLECTIONS[collection]}
+    hint_extra = extra.pop("hint_extra", None)
+    result.update(extra)
+    if hint_extra:
+        result["hint"] = hint_extra
+    return result
 
 
 # ------------------------------------------------------------------ 散布
@@ -656,6 +1190,10 @@ def _vary_copy_colors(copy, rng):
     for slot in copy.material_slots:
         original = slot.material
         if original is None:
+            continue
+        if "PetalGlow" in original.name:  # 发光花瓣换色仍保持发光
+            slot.link = "OBJECT"
+            slot.material = _emissive_material(rng.choice(FLOWER_GLOW), 1.4, prefix="PetalGlow")
             continue
         for prefix, palette in pools:
             if prefix in original.name:
@@ -673,7 +1211,9 @@ def game_scatter(server, params):
     vary_color=true（默认）linked 副本也逐个换色（色板池，材质不爆炸）。
     """
     source = helpers.get_object(params.get("source"))
-    count = max(1, min(int(params.get("count") or 50), 3000))
+    # 上限 5000：花海可密铺；但每个副本是一个对象，>2000 视口会明显变卡，
+    # 常规花海 800–1500 株已足够密（见 recipes 花海地铁配方）。
+    count = max(1, min(int(params.get("count") or 50), 5000))
     center = helpers.as_vector(params.get("center"))
     avoid = float(params.get("avoid_radius") or 0.0)
     seed = int(params.get("seed") or 1)
@@ -740,21 +1280,37 @@ ATMOSPHERE = {
     "overcast": {"sun_energy": 1.7, "sun_color": (0.9, 0.92, 0.95), "sun_elevation": 62, "sun_angle": 4.0,
                  "world": (0.68, 0.72, 0.79), "world_strength": 0.75,
                  "fog": {"color": (0.73, 0.76, 0.81), "density": 0.0028}},
+    # 赛博朋克：深蓝紫环境 + 粉/青/紫霓虹点光 + 紫雾（花海地铁夜景）
+    "cyberpunk": {"sun_energy": 0.25, "sun_color": (0.55, 0.6, 1.0), "sun_elevation": 30, "sun_angle": 1.0,
+                  "world": (0.05, 0.04, 0.16), "world_strength": 0.5,
+                  "fog": {"color": (0.16, 0.08, 0.30), "density": 0.0055},
+                  "neon_lights": [("GameNeonPink", (-18, -7, 5), "#ff4fa3", 900),
+                                  ("GameNeonCyan", (18, -7, 5), "#22d3ee", 900),
+                                  ("GameNeonViolet", (0, 11, 7), "#8b5cf6", 700)]},
+    "neon": None,  # cyberpunk 别名（下方解析）
+    # 花海黄昏：粉橙晚霞 + 玫瑰雾 + 一盏粉霓虹补光（Bloomline 黄昏版）
+    "bloom_dusk": {"sun_energy": 2.6, "sun_color": (1.0, 0.45, 0.42), "sun_elevation": 6, "sun_angle": 1.4,
+                   "world": (0.85, 0.42, 0.52), "world_strength": 0.5,
+                   "fog": {"color": (0.88, 0.48, 0.58), "density": 0.004},
+                   "neon_lights": [("GameNeonPink", (0, -8, 4), "#ff6fae", 450)]},
 }
+ATMOSPHERE["neon"] = ATMOSPHERE["cyberpunk"]
 
 
 @registry.command("game.atmosphere")
 def game_atmosphere(server, params):
     """一键氛围：太阳（低角度长阴影）+ 天空 + 雾 + 出片色彩管理。
 
-    preset=day/sunset/night/overcast。默认把 view_transform 设为 Standard
-    （low-poly 色板在 AgX 下会发灰），standard_color=false 可关。
+    preset=day/sunset/night/overcast/cyberpunk（别名 neon）/bloom_dusk。
+    cyberpunk/bloom_dusk 额外放粉/青/紫霓虹点光，切回其它预设自动移除。
+    默认把 view_transform 设为 Standard（low-poly 色板在 AgX 下会发灰），
+    standard_color=false 可关。
     """
     preset_name = str(params.get("preset") or "day").lower()
     preset = ATMOSPHERE.get(preset_name)
     if preset is None:
         raise protocol.CommandError(f"未知氛围 preset：{preset_name}", code="BAD_REQUEST",
-                                    hint="可用：day / sunset / night / overcast")
+                                    hint="可用：day / sunset / night / overcast / cyberpunk / bloom_dusk")
     scene = bpy.context.scene
     azimuth = math.radians(float(params.get("sun_azimuth") or 35.0))
     elevation = math.radians(float(params.get("sun_elevation") or preset["sun_elevation"]))
@@ -792,6 +1348,15 @@ def game_atmosphere(server, params):
         if output is not None:
             world.node_tree.links.new(volume.outputs[0], output.inputs["Volume"])
 
+    # 霓虹点光：先清掉上一预设的，再按本预设放（切回白天不留粉光）
+    for obj in list(bpy.data.objects):
+        if obj.name.startswith("GameNeon"):
+            bpy.data.objects.remove(obj, do_unlink=True)
+    neon_count = 0
+    for light_name, light_loc, hex_color, energy in preset.get("neon_lights", []):
+        _point_light(light_name, light_loc, _hex_linear(hex_color), energy)
+        neon_count += 1
+
     if params.get("standard_color", True):
         try:
             scene.view_settings.view_transform = "Standard"
@@ -809,6 +1374,6 @@ def game_atmosphere(server, params):
                     pass
 
     return {"preset": preset_name, "sun": "GameSun", "sun_energy": sun.data.energy,
-            "fog": bool(fog),
+            "fog": bool(fog), "neon_lights": neon_count,
             "hint": "已设 Standard 色彩管理保饱和 + Eevee 阴影/AO；视口切到材质预览（Z→Material Preview）"
-                    "才能看到光影，实色模式永远是平的。雾/天空导出引擎后需重设。"}
+                    "才能看到光影与霓虹，实色模式永远是平的。雾/天空/霓虹光导出引擎后需重设。"}
