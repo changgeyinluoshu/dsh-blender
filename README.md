@@ -114,7 +114,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.3.0.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.4.0.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -178,10 +178,10 @@ blender_configure action=doctor
 | `blender_scene` | 场景信息 / 清场 / 3D 光标 / 单位 / 渲染引擎 / 集合 |
 | `blender_file` | undo / redo / save / save_as / open / new / revert |
 | `blender_run_python` | 在 Blender 主线程执行任意 bpy 片段（万能逃生口） |
-| `blender_terrain` | 游戏地形：种子噪声起伏、中心压平、按高度分色 |
-| `blender_prop` | 低多边形资产：tree / rock / house / lamp / fence / road |
-| `blender_scatter` | 随机散布（种子可复现、避开中心、贴地、linked 实例） |
-| `blender_atmosphere` | 氛围预设：day / sunset / night / overcast（太阳+天空+雾） |
+| `blender_terrain` | 游戏地形：多倍频噪声、中心压平、顶点色按高度+坡度平滑过渡，`shape=island` 圆形岛屿 |
+| `blender_prop` | 低多边形资产：tree（多层错落/秋色/雪顶）/ rock / house（地基/屋檐/烟囱/窗框/台阶，seed 换配色）/ lamp / fence / road（路肩/车辙/路边石）/ grass / flower |
+| `blender_scatter` | 随机散布（种子可复现、避开中心、贴地、缩放/倾斜/逐个换色、linked 实例） |
+| `blender_atmosphere` | 氛围预设：day / sunset / night / overcast（长阴影太阳+天空+雾+Standard 色彩保饱和） |
 | `blender_configure` | 查看状态、改配置、启动 Blender、安装 add-on、诊断 |
 
 所有工具都返回结构化 JSON，并在需要时给出「下一步该做什么」的提示。
