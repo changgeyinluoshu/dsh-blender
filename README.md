@@ -114,7 +114,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.2.0.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.3.0.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -178,6 +178,10 @@ blender_configure action=doctor
 | `blender_scene` | 场景信息 / 清场 / 3D 光标 / 单位 / 渲染引擎 / 集合 |
 | `blender_file` | undo / redo / save / save_as / open / new / revert |
 | `blender_run_python` | 在 Blender 主线程执行任意 bpy 片段（万能逃生口） |
+| `blender_terrain` | 游戏地形：种子噪声起伏、中心压平、按高度分色 |
+| `blender_prop` | 低多边形资产：tree / rock / house / lamp / fence / road |
+| `blender_scatter` | 随机散布（种子可复现、避开中心、贴地、linked 实例） |
+| `blender_atmosphere` | 氛围预设：day / sunset / night / overcast（太阳+天空+雾） |
 | `blender_configure` | 查看状态、改配置、启动 Blender、安装 add-on、诊断 |
 
 所有工具都返回结构化 JSON，并在需要时给出「下一步该做什么」的提示。
@@ -218,6 +222,30 @@ blender_configure action=doctor
 
 ---
 
+## 多智能体接入（MCP）
+
+不只 DSH 能用：v0.3.0 起提供零依赖 MCP server，全部 29 个工具暴露给支持 MCP 的智能体：
+
+```bash
+node mcp/server.mjs            # stdio：豆包工作 / WorkBuddy / Claude Desktop / Cursor / VS Code
+node mcp/server.mjs --http 9881  # 本地 HTTP（默认只绑 127.0.0.1）
+```
+
+豆包工作走「自定义连接器 · STDIO」，WorkBuddy 改 `~/.workbuddy/mcp.json` 后点信任，
+ChatGPT 网页版只能连远程 MCP（需隧道 + 令牌，不能直连本地 stdio）。
+各客户端配置示例与安全说明见 [docs/multi-agent.md](docs/multi-agent.md)。
+
+## 游戏场景
+
+一句话搭低多边形场景：「搭一个游戏村庄：起伏地形、一条土路、五栋房子、散布松树和石头，
+黄昏光照，渲染给我看，再导出 Godot 用的 GLB。」
+
+打法：`blender_terrain` 打底 → `blender_prop` 放房子/道路/路灯 → `blender_scatter`
+散布植被（避开村庄中心、贴地）→ `blender_atmosphere preset=sunset` →
+四视图自检 → `blender_export preset=godot|unity|unreal`。对象自动按
+Terrain/Buildings/Props/Vegetation/Lighting 集合归类。完整配方见
+[docs/recipes.md](docs/recipes.md) 的「游戏场景」章节。
+
 ## 配置
 
 优先级（后者覆盖前者）：内置默认 → 配置文件 → 环境变量 → `cordis.patch.yml` 里的插件配置。**什么都不配也能跑**，默认连 `127.0.0.1:9880`。
@@ -251,11 +279,11 @@ blender_configure action=install_addon
 ```text
 ┌──────────────────────── DSH 进程 ────────────────────────┐        ┌────────────── Blender 进程 ──────────────┐
 │  dsh-blender-studio (lib/index.js)                       │        │  DSH Blender Bridge add-on               │
-│   ├─ 25 个 blender_* 工具 (ctx.tools.register)            │        │   ├─ dsh_server.py   socket 接受线程      │
+│   ├─ 29 个 blender_* 工具 (ctx.tools.register)            │        │   ├─ dsh_server.py   socket 接受线程      │
 │   ├─ bridge.js  TCP + NDJSON 客户端（一请求一连接）        │  TCP   │   │     └─ queue.Queue（跨线程搬运）    │
 │   └─ runtime.js 配置 / 产物目录 / Blender 定位             │ <────> │   ├─ bpy.app.timers 主线程泵（GUI）      │
 │                                                          │ 127.0.0.1│   ├─ serve_forever 主线程循环（headless）│
-│                                                          │  :9880 │   └─ dsh_ops_*.py  36 个命令（bpy 调用） │
+│                                                          │  :9880 │   └─ dsh_ops_*.py  40 个命令（bpy 调用） │
 └──────────────────────────────────────────────────────────┘        └──────────────────────────────────────────┘
 ```
 
@@ -271,7 +299,7 @@ blender_configure action=install_addon
 {"id":1,"ok":false,"error":{"message":"找不到对象：Cube","code":"OBJECT_NOT_FOUND"}}
 ```
 
-Blender 侧支持的 36 个命令（`commands.list` 可以随时列出）：`ping`、`commands.list`、`scene.info`、`scene.cursor`、`scene.units`、`scene.engine`、`scene.reset`、`scene.collection_create`、`scene.collection_list`、`object.list`、`object.create`、`object.select`、`object.transform`、`object.duplicate`、`object.ops`、`object.delete`、`model.curve`、`model.lathe`、`model.text`、`model.array_radial`、`model.mirror_copy`、`model.array_path`、`batch.execute`、`mesh.edit`、`modifier.manage`、`boolean.op`、`material.create`、`material.assign`、`material.set`、`material.list`、`render.image`、`view.screenshot`、`export.file`、`import.file`、`file.op`、`python.exec`。
+Blender 侧支持的 40 个命令（`commands.list` 可以随时列出）：`ping`、`commands.list`、`scene.info`、`scene.cursor`、`scene.units`、`scene.engine`、`scene.reset`、`scene.collection_create`、`scene.collection_list`、`object.list`、`object.create`、`object.select`、`object.transform`、`object.duplicate`、`object.ops`、`object.delete`、`model.curve`、`model.lathe`、`model.text`、`model.array_radial`、`model.mirror_copy`、`model.array_path`、`batch.execute`、`mesh.edit`、`modifier.manage`、`boolean.op`、`material.create`、`material.assign`、`material.set`、`material.list`、`render.image`、`view.screenshot`、`export.file`、`import.file`、`file.op`、`python.exec`、`game.terrain`、`game.prop`、`game.scatter`、`game.atmosphere`。
 
 ---
 
