@@ -206,3 +206,94 @@ test('列表类工具把对象整理成单行摘要', async () => {
     await fake.close()
   }
 })
+
+test('精细建模工具把参数送到对应桥命令', async () => {
+  const fake = await fakeBlender((request, socket) => reply(socket, {
+    id: request.id, ok: true, result: { created: { name: request.params.name ?? 'X' }, echo: request.params },
+  }))
+  const { tools } = buildTools({ port: fake.port, timeoutMs: 5000 })
+  try {
+    const lathe = tools.find((tool) => tool.name === 'blender_lathe')
+    await lathe.execute({ name: 'Vase', profile: [[0, 0], [0.14, 0], [0.19, 0.18]] }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'model.lathe')
+    assert.deepEqual(fake.requests.at(-1).params.profile[1], [0.14, 0])
+
+    const curve = tools.find((tool) => tool.name === 'blender_create_curve')
+    await curve.execute({ points: [[0, 0, 0], [0.3, 0, 0.25]], radius: 0.02 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'model.curve')
+    assert.equal(fake.requests.at(-1).params.radius, 0.02)
+
+    const array = tools.find((tool) => tool.name === 'blender_array')
+    await array.execute({ mode: 'radial', name: 'Petal', count: 8, center: [0, 0, 0] }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'model.array_radial')
+    assert.equal(fake.requests.at(-1).params.mode, undefined)
+    await array.execute({ mode: 'mirror', name: 'Arm', axis: 'X' }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'model.mirror_copy')
+    await array.execute({ mode: 'path', name: 'Post', count: 5, points: [[0, 0, 0], [4, 0, 0]] }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'model.array_path')
+
+    const text = tools.find((tool) => tool.name === 'blender_create_text')
+    await text.execute({ body: '茶馆', extrude: 0.05 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'model.text')
+  } finally {
+    await fake.close()
+  }
+})
+
+test('blender_batch 原样转发 steps 并保留 stop_on_error', async () => {
+  const fake = await fakeBlender((request, socket) => reply(socket, {
+    id: request.id, ok: true, result: { total: request.params.steps.length, failed: 0, results: [] },
+  }))
+  const { tools } = buildTools({ port: fake.port, timeoutMs: 5000 })
+  const batch = tools.find((tool) => tool.name === 'blender_batch')
+  try {
+    const steps = [
+      { cmd: 'object.create', params: { kind: 'cube', name: 'Seat' } },
+      { cmd: 'material.assign', params: { name: 'Oak', preset: 'wood', targets: ['Seat'] } },
+    ]
+    const result = await batch.execute({ steps, stop_on_error: false }, {})
+    assert.equal(result.total, 2)
+    assert.equal(fake.requests[0].cmd, 'batch.execute')
+    assert.deepEqual(fake.requests[0].params.steps, steps)
+    assert.equal(fake.requests[0].params.stop_on_error, false)
+  } finally {
+    await fake.close()
+  }
+})
+
+test('材质预设与多视角参数透传到桥', async () => {
+  const fake = await fakeBlender((request, socket) => reply(socket, {
+    id: request.id,
+    ok: true,
+    result: request.cmd === 'render.image'
+      ? { paths: ['a.front.png', 'a.iso.png'], views: [] }
+      : { material: { name: 'Oak', procedural: true } },
+  }))
+  const { tools } = buildTools({ port: fake.port, outputDir: mkdtempSync(join(tmpdir(), 'dsh-blender-')), timeoutMs: 5000 })
+  try {
+    const material = tools.find((tool) => tool.name === 'blender_material')
+    await material.execute({ action: 'create', name: 'Oak', preset: 'wood', hex: '#8a5a33', texture_scale: 6 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'material.create')
+    assert.equal(fake.requests.at(-1).params.preset, 'wood')
+    assert.equal(fake.requests.at(-1).params.texture_scale, 6)
+
+    const render = tools.find((tool) => tool.name === 'blender_render_view')
+    const result = await render.execute({ views: ['front', 'side', 'top', 'iso'] }, {})
+    assert.deepEqual(fake.requests.at(-1).params.views, ['front', 'side', 'top', 'iso'])
+    assert.match(result.hint, /read_image/)
+  } finally {
+    await fake.close()
+  }
+})
+
+test('工具总数与新工具 schema 完整', () => {
+  const { tools } = buildTools({ timeoutMs: 5000 })
+  const names = tools.map((tool) => tool.name)
+  assert.equal(names.length, 25)
+  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch']) {
+    assert.ok(names.includes(name), name)
+  }
+  const batch = tools.find((tool) => tool.name === 'blender_batch')
+  assert.deepEqual(batch.parameters.required, ['steps'])
+  assert.equal(batch.parameters.properties.steps.items.properties.cmd.type, 'string')
+})
