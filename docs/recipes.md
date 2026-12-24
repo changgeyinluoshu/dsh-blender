@@ -230,3 +230,54 @@
 系统无中文字体，sign_text 改拼音/英文或装 Noto Sans CJK；画面发灰 →
 atmosphere 已设 Standard，别切回 AgX；视口里没霓虹感 → 切材质预览（Z 键），
 实色模式不显示发光与光影。
+
+## 从粗模到成品：装配 → QA → 减面 → UV → 导出回导（完整工序）
+
+一句话示例：「建一架双涵道巡检无人机，机身长 1.2 米，左右涵道带三叶桨、
+底部云台相机，深灰哑光+橙色色带；减面到 2500 三角面以内，展开 UV，
+导出 Godot 用的 GLB 并回导验证。」灯塔、载具、道具同理——
+先按参考图拆解（轮廓/比例/材质/光影），再走下面工序。
+经验总纲见 `skill/SKILL.md`（3D 美术 Skill）。
+
+### 面数预算（三角面，先定再建）
+
+| 用途 | 单件道具 | 角色/载具 |
+| --- | --- | --- |
+| 手游 | 300–2,000 | 3,000–15,000 |
+| 主机/PC 独立游戏 | 1,000–8,000 | 10k–60k |
+| 影视/渲染图 | 不设硬上限 | — |
+
+### 步骤
+
+1. **拆解与尺寸表**：机身 1.2×0.35×0.25、涵道外径 0.42/内径 0.36、
+   桨叶 3 片、云台球径 0.12、起落架高 0.18。预算 2,500 三角面。
+2. **大形拼装**：机身 cube 倒角、涵道用 `blender_lathe` 车削环形截面
+   或 torus+圆柱布尔、桨叶一片建好 `blender_array` 径向 3 份、
+   云台 sphere+镜头 cylinder。先 `blender_render_view views=[front,side,iso]`
+   看剪影比例，不对先改尺寸表，别急着加细节。
+3. **装配对齐**：涵道 `blender_assemble action=align target=Body mode=center axes=yz
+   offset=[±0.55,0,0.05]` 左右对称落位；云台 `mode=min axes=z` 挂机身底部；
+   整机 `snap_to_ground` 贴地检查起落架高度。
+4. **细节与材质**：色带、进气口、天线、螺丝点缀；深灰哑光
+   （roughness 0.7）+ 橙色色带 + 镜头玻璃（glass 预设）。
+5. **QA 体检** `blender_mesh_qa triangle_budget=2500`：看总三角面
+   （粗模常在 8k–12k，如 9,664）、非流形/松散/法线问题清单，逐个修。
+6. **减面** 逐件 `blender_decimate name=Duct_L target_triangles=600`
+   （大件分预算：机身 800、双涵道各 600、桨叶云台余量），
+   或 join 后整机 `target_triangles=2500`。报告减幅（9,664→2,352 约少 76%）。
+   减完 QA 复查 + 渲染对比轮廓，塌了就提高目标重减。
+7. **UV 展开** `blender_uv_unwrap method=smart angle_limit=66`，
+   覆盖率 0.5–0.85 健康；涵道内壁拉伸明显可单独 cylinder 投影。
+   顺序记死：**先减面后 UV**，反了 UV 全碎。
+8. **整理**：枢轴 `blender_assemble action=pivot mode=bottom_center`
+   （或机身中心，飞控类资产常用几何中心，交付说明写清）、
+   命名 `Drone_Body/Duct_L/Rotor_R…`、集合归类、apply_transform。
+9. **导出回导** `blender_export preset=godot verify_roundtrip=true`：
+   自动导回核对对象数/三角面/尺寸/材质并清理临时对象；
+   `verification.ok=true` 才算交付。FBX 给 Unity/Unreal 同理换 preset。
+10. **参考图迭代**（有图时）：轮廓轮→结构轮→氛围轮，每轮渲染对比只改一类。
+
+常见翻车：减面把涵道内壁减穿 → 提高该件预算或 symmetry 减面；
+UV 覆盖率 <0.3 → angle_limit 加大到 80 或先三角化；
+回导尺寸差 100 倍 → FBX 单位 cm/m，preset 已处理仍差就查 scale；
+回导三角面差很多 → 修改器未烘焙（apply_modifiers 保持默认 true）。
