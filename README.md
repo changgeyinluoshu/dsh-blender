@@ -1,6 +1,6 @@
 # dsh-blender-studio
 
-> 让 DeepSeek Harness（DSH）里的 agent 直接**建模**：在 Blender 里建几何体、改网格、加修改器、做布尔、配材质、出渲染图、导出模型。
+> 让 DeepSeek Harness（DSH）里的 agent 直接**建模**：在 Blender 里建几何体、曲线管线、车削旋转体、阵列、改网格、加修改器、做布尔、配程序材质、出多视角渲染图、导出模型。一句话建精细模型的打法见 [docs/recipes.md](docs/recipes.md)。
 
 [English README](README.en.md) · [更新日志](CHANGELOG.md)
 
@@ -114,7 +114,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.1.0.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.2.0.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -165,8 +165,13 @@ blender_configure action=doctor
 | `blender_mesh_edit` | 编辑模式：挤出 / 内插 / 倒角 / 细分 / 加厚 / 合并点 / 翻转法线 / 删面 / 平滑顶点 / 反细分 / 三角化 |
 | `blender_modifier` | 添加 / 应用 / 删除 / 列出修改器（SUBSURF、BEVEL、MIRROR、SOLIDIFY、ARRAY、BOOLEAN…） |
 | `blender_boolean` | 布尔差集 / 并集 / 交集，可选保留或删除 cutter |
-| `blender_material` | 建 / 指派 / 改 / 列材质（颜色、金属度、粗糙度、自发光、透明、透射） |
-| `blender_render_view` | 相机渲染预览 PNG（自动补光、自动取景），返回可 `read_image` 的文件路径 |
+| `blender_create_curve` | 贝塞尔曲线 + bevel 截面：管线、把手、绳索、花茎（可闭合、可转网格） |
+| `blender_lathe` | 车削旋转体：给 [[半径, 高度], …] profile 转出花瓶/杯子/灯罩/桌腿 |
+| `blender_create_text` | 3D 文字：招牌、刻字（挤出厚度 + 倒角） |
+| `blender_array` | 阵列三合一：径向（花瓣/轮辐）、镜像（左右对称）、沿路径（栅栏/踏步） |
+| `blender_batch` | 一次执行一串桥命令（最多 200 步），复杂模型不用几十次往返 |
+| `blender_material` | 建 / 指派 / 改 / 列材质；`preset` 一键程序材质：wood 木纹 / marble 大理石 / brushed_metal 拉丝金属 / fabric 布料 / leather 皮革 / stone 粗石 / plastic / ceramic 陶瓷 / glass 玻璃 / emissive 发光 |
+| `blender_render_view` | 相机渲染预览 PNG（自动补光、自动取景）；`views=[front,side,top,iso]` 一次出四视角图供 agent 自检比例 |
 | `blender_screenshot` | 截 3D 视口 / 整个窗口（仅 GUI 会话） |
 | `blender_export` | 导出 glb / gltf / fbx / obj / stl / ply / usd / blend |
 | `blender_import` | 导入 obj / fbx / stl / ply / glb / usd / dae |
@@ -202,11 +207,14 @@ blender_configure action=doctor
 
 > 用 Blender 建一张桌子：桌面 2×2 米、厚 12 厘米，四条半径 7 厘米的圆柱腿在四角，桌面中间开一个半径 30 厘米的圆孔，倒角 5 毫米，木色材质，然后渲染一张预览图给我看，最后导出 GLB。
 
+**一句话建精细模型**：说「建一把木质餐椅 / 一盏布艺台灯 / 一个陶瓷花瓶插花」，agent 按 [docs/recipes.md](docs/recipes.md) 的打法走——定尺寸表 → 拆部件（旋转体用车削、弯曲件用曲线、重复件用阵列）→ `blender_batch` 一次建完 → 倒角 + 细分 + 程序材质出精细感 → `views=[front,side,top,iso]` 四图自检比例、迭代一轮再交付。
+
 另外一些好用的组合：
 
 - **批量结构**：`blender_duplicate_objects` 配合 `offset` / `rotation_offset` / `scale_step` 一次生成栏杆、花瓣、楼梯；
 - **非破坏式细节**：`blender_modifier action=add type=SUBSURF props={"levels":2}` 先看效果，满意了再 `action=apply`；
-- **兜底**：任何本插件没覆盖的 bpy 能力，都可以用 `blender_run_python` 直接写代码，并把结果放到 `result` 变量里带回来。
+- **兜底**：任何本插件没覆盖的 bpy 能力，都可以用 `blender_run_python` 直接写代码，并把结果放到 `result` 变量里带回来；
+- **精细感三件套**：硬边加 BEVEL（width 0.003–0.01）、曲面加 SUBSURF + 平滑着色、材质用 `preset` 程序纹理——纯色 + 刀刃边是「玩具感」的来源。
 
 ---
 
@@ -243,11 +251,11 @@ blender_configure action=install_addon
 ```text
 ┌──────────────────────── DSH 进程 ────────────────────────┐        ┌────────────── Blender 进程 ──────────────┐
 │  dsh-blender-studio (lib/index.js)                       │        │  DSH Blender Bridge add-on               │
-│   ├─ 20 个 blender_* 工具 (ctx.tools.register)            │        │   ├─ dsh_server.py   socket 接受线程      │
+│   ├─ 25 个 blender_* 工具 (ctx.tools.register)            │        │   ├─ dsh_server.py   socket 接受线程      │
 │   ├─ bridge.js  TCP + NDJSON 客户端（一请求一连接）        │  TCP   │   │     └─ queue.Queue（跨线程搬运）    │
 │   └─ runtime.js 配置 / 产物目录 / Blender 定位             │ <────> │   ├─ bpy.app.timers 主线程泵（GUI）      │
 │                                                          │ 127.0.0.1│   ├─ serve_forever 主线程循环（headless）│
-│                                                          │  :9880 │   └─ dsh_ops_*.py  29 个命令（bpy 调用） │
+│                                                          │  :9880 │   └─ dsh_ops_*.py  36 个命令（bpy 调用） │
 └──────────────────────────────────────────────────────────┘        └──────────────────────────────────────────┘
 ```
 
@@ -263,7 +271,7 @@ blender_configure action=install_addon
 {"id":1,"ok":false,"error":{"message":"找不到对象：Cube","code":"OBJECT_NOT_FOUND"}}
 ```
 
-Blender 侧支持的 29 个命令（`commands.list` 可以随时列出）：`ping`、`commands.list`、`scene.info`、`scene.cursor`、`scene.units`、`scene.engine`、`scene.reset`、`scene.collection_create`、`scene.collection_list`、`object.list`、`object.create`、`object.select`、`object.transform`、`object.duplicate`、`object.ops`、`object.delete`、`mesh.edit`、`modifier.manage`、`boolean.op`、`material.create`、`material.assign`、`material.set`、`material.list`、`render.image`、`view.screenshot`、`export.file`、`import.file`、`file.op`、`python.exec`。
+Blender 侧支持的 36 个命令（`commands.list` 可以随时列出）：`ping`、`commands.list`、`scene.info`、`scene.cursor`、`scene.units`、`scene.engine`、`scene.reset`、`scene.collection_create`、`scene.collection_list`、`object.list`、`object.create`、`object.select`、`object.transform`、`object.duplicate`、`object.ops`、`object.delete`、`model.curve`、`model.lathe`、`model.text`、`model.array_radial`、`model.mirror_copy`、`model.array_path`、`batch.execute`、`mesh.edit`、`modifier.manage`、`boolean.op`、`material.create`、`material.assign`、`material.set`、`material.list`、`render.image`、`view.screenshot`、`export.file`、`import.file`、`file.op`、`python.exec`。
 
 ---
 
@@ -295,7 +303,7 @@ Blender 侧支持的 29 个命令（`commands.list` 可以随时列出）：`pin
 
 ```bash
 npm run check          # JS 语法检查
-npm test               # 离线单测：协议、错误分类、工具层参数传递（11 项）
+npm test               # 离线单测：协议、错误分类、工具层参数传递（15 项）
 npm run verify:load    # 在真实 cordis 上下文里加载插件 + 用 DSH 官方校验器验 schema
 npm run test:blender   # 端到端：真的启动 Blender 后台进程建桌子、导出、渲染
 npm run test:addon     # 从 zip 解压的 add-on 在真实 Blender 里启用/停用
@@ -326,18 +334,19 @@ REMOVE_ADDON=1 ./uninstall.sh
 ```text
 dsh-blender-studio/
 ├─ lib/                      DSH 侧插件（零依赖 ESM）
-│  ├─ index.js               cordis 插件入口（注册 20 个工具）
+│  ├─ index.js               cordis 插件入口（注册 25 个工具）
 │  ├─ toolkit.js             defineTool 等价实现 + 参数 schema 编译
 │  ├─ bridge.js              TCP + NDJSON 客户端与错误分类
 │  ├─ runtime.js             配置、产物目录、不覆盖命名
 │  ├─ blender-locate.js      跨平台定位 blender 可执行文件与 add-on 目录
-│  └─ tools/                 scene / mesh / look / io / admin 五组工具
+│  └─ tools/                 scene / mesh / model / look / io / admin 六组工具
 ├─ addon/dsh_blender_bridge/ Blender 侧插件（纯标准库）
 │  ├─ __init__.py            bl_info、偏好设置、面板、开关桥
 │  ├─ dsh_server.py          socket 服务 + 主线程队列/泵
 │  ├─ dsh_registry.py        命令注册表
 │  ├─ dsh_helpers.py         参数规范化、对象查找、场景摘要
 │  ├─ dsh_ops_scene.py       场景与对象命令
+│  ├─ dsh_ops_model.py       曲线、车削、文字、阵列、批量执行
 │  ├─ dsh_ops_mesh.py        网格编辑、修改器、布尔
 │  ├─ dsh_ops_look.py        材质、相机取景、渲染、截图
 │  ├─ dsh_ops_io.py          导入导出、文件、任意 Python
