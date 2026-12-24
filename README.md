@@ -114,7 +114,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.4.0.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.5.0.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -179,9 +179,9 @@ blender_configure action=doctor
 | `blender_file` | undo / redo / save / save_as / open / new / revert |
 | `blender_run_python` | 在 Blender 主线程执行任意 bpy 片段（万能逃生口） |
 | `blender_terrain` | 游戏地形：多倍频噪声、中心压平、顶点色按高度+坡度平滑过渡，`shape=island` 圆形岛屿 |
-| `blender_prop` | 低多边形资产：tree（多层错落/秋色/雪顶）/ rock / house（地基/屋檐/烟囱/窗框/台阶，seed 换配色）/ lamp / fence / road（路肩/车辙/路边石）/ grass / flower |
+| `blender_prop` | 低多边形资产：tree（多层错落/秋色/雪顶）/ rock / house（地基/屋檐/烟囱/窗框/台阶，seed 换配色）/ lamp / fence / road（路肩/车辙/路边石）/ grass / flower（`glow` 发光花瓣）/ station_platform（屏蔽门/发光站名牌/广告灯箱）/ train（多节列车/发光车窗/受电弓）/ track（钢轨/轨枕/道砟）/ neon_sign（霓虹灯牌）/ tunnel_arch（拱顶隧道发光环） |
 | `blender_scatter` | 随机散布（种子可复现、避开中心、贴地、缩放/倾斜/逐个换色、linked 实例） |
-| `blender_atmosphere` | 氛围预设：day / sunset / night / overcast（长阴影太阳+天空+雾+Standard 色彩保饱和） |
+| `blender_atmosphere` | 氛围预设：day / sunset / night / overcast / cyberpunk（深蓝紫+粉青霓虹点光+紫雾）/ bloom_dusk（花海黄昏）（长阴影太阳+天空+雾+Standard 色彩保饱和） |
 | `blender_configure` | 查看状态、改配置、启动 Blender、安装 add-on、诊断 |
 
 所有工具都返回结构化 JSON，并在需要时给出「下一步该做什么」的提示。
@@ -243,8 +243,15 @@ ChatGPT 网页版只能连远程 MCP（需隧道 + 令牌，不能直连本地 s
 打法：`blender_terrain` 打底 → `blender_prop` 放房子/道路/路灯 → `blender_scatter`
 散布植被（避开村庄中心、贴地）→ `blender_atmosphere preset=sunset` →
 四视图自检 → `blender_export preset=godot|unity|unreal`。对象自动按
-Terrain/Buildings/Props/Vegetation/Lighting 集合归类。完整配方见
+Terrain/Buildings/Props/Vegetation/Lighting/Transit 集合归类。完整配方见
 [docs/recipes.md](docs/recipes.md) 的「游戏场景」章节。
+
+赛博朋克场景同理：「搭一个花海地铁站：屏蔽门站台、粉色色带列车停在轨道上、
+轨道两侧铺满发光粉紫花海、霓虹灯牌、深蓝紫夜景，站台低机位渲染给我看。」
+——`kind=track/station_platform/train/neon_sign/tunnel_arch` 资产 +
+`flower glow=true` 发光花海散布 + `blender_atmosphere preset=cyberpunk`，
+真实地铁比例（轨距 1.435、车宽 2.8、站台长 60），配方见 recipes 的
+「花海地铁 Bloomline」章节（风格化复刻同类场景，非逐帧还原原作）。
 
 ## 配置
 
