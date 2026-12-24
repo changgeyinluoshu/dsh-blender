@@ -2,6 +2,15 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.5.0
+
+赛博朋克「花海地铁」场景（工具数不变，仍 29 个；新资产进 `blender_prop` kind 扩展）：
+
+- **地铁资产**：`kind=station_platform`（站台台体/黄警戒线/屏蔽门玻璃/立柱/吊顶灯带/广告灯箱/双面发光站名牌 `sign_text`/长椅，自带粉白青点光）、`kind=train`（多节拼接 `cars`、发光车窗带、车门、转向架轮对、受电弓、车头流线+车灯+目的地牌，`accent_color` 色带换色）、`kind=track`（道砟床/轨枕阵列/双钢轨，轨距 1.435、轨面 z=0.42）、`kind=neon_sign`（发光字+背板边框+点光）、`kind=tunnel_arch`（半圆柱拱顶+发光环）；真实地铁比例，对象归 Transit 集合。发光字自动加载系统中文等字体（默认字体无汉字）；
+- **发光花海**：`flower glow=true` 粉/紫/白发光花瓣，散布换色保持发光；花色板扩充，`blender_scatter` 上限 3000→5000（常规花海 800–1500 株足够，>2000 视口变卡已注明）；
+- **氛围**：`blender_atmosphere preset=cyberpunk`（别名 neon：深蓝紫环境+粉/青/紫霓虹点光+紫雾）与 `bloom_dusk`（粉橙黄昏+玫瑰雾），切回其它预设自动移除霓虹光；
+- **配方**：`docs/recipes.md` 新增「花海地铁 Bloomline」完整配方（尺寸表、站台低机位、翻车修法；风格化复刻、非逐帧还原原作）。
+
 ## 0.4.0
 
 游戏场景「精致化」（工具数不变，仍 29 个；新参数均有默认值，旧调用兼容）：
