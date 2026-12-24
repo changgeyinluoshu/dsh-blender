@@ -85,7 +85,9 @@ def set_input(node, key, value):
 
 def describe_material(material):
     """材质摘要（含基础色/金属度/粗糙度）。"""
-    info = {"name": material.name, "users": material.users, "use_nodes": material.use_nodes}
+    info = {"name": material.name, "users": material.users, "use_nodes": material.use_nodes,
+            "procedural": bool(material.use_nodes and material.node_tree and any(
+                node.type.startswith("TEX_") for node in material.node_tree.nodes))}
     try:
         node = principled_node(material)
         base = node.inputs.get("Base Color")
@@ -103,6 +105,169 @@ def describe_material(material):
     return info
 
 
+
+# ------------------------------------------------------------------ 程序材质预设
+
+#: 预设名 → 说明。节点图在 apply_preset 里按名拼装。
+MATERIAL_PRESETS = {
+    "wood": "木纹（波浪纹理 + 色带）",
+    "marble": "大理石（噪波扭曲 + 细脉）",
+    "brushed_metal": "拉丝金属（高频噪波拉伸 + 粗糙度变化）",
+    "fabric": "布料（沃罗诺伊细纹 + 凹凸 + sheen）",
+    "plastic": "塑料（光滑、轻微清漆）",
+    "glass": "玻璃（透射）",
+    "ceramic": "陶瓷（光滑釉面）",
+    "emissive": "发光体",
+    "stone": "粗石（噪波 + 凹凸）",
+    "leather": "皮革（沃罗诺伊颗粒 + 凹凸）",
+}
+
+
+def _shade(color, factor):
+    return [min(1.0, max(0.0, channel * factor)) for channel in color[:3]] + [1.0]
+
+
+def _link(tree, from_node, from_socket, to_node, to_socket):
+    tree.links.new(from_node.outputs[from_socket], to_node.inputs[to_socket])
+
+
+def apply_preset(material, preset, params):
+    """按预设重建节点图。color/hex 作为主色调，scale 控制纹理密度。
+
+    返回预设名；未知预设抛 CommandError 并列出可用项。
+    显式传入的 metallic/roughness 等参数在之后由 material_apply 覆盖。
+    """
+    name = str(preset).strip().lower()
+    if name not in MATERIAL_PRESETS:
+        raise protocol.CommandError(
+            f"不支持的材质预设：{preset}（可用：{', '.join(sorted(MATERIAL_PRESETS))}）",
+            code="BAD_PRESET",
+        )
+    base = parse_color(params) or [0.8, 0.8, 0.8, 1.0]
+    scale = float(params.get("texture_scale") or params.get("scale") or 4.0)
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.clear()
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    output.location = (420, 0)
+    principled = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    principled.location = (160, 0)
+    _link(tree, principled, "BSDF", output, "Surface")
+    set_input(principled, "base_color", base)
+
+    def coord_chain(mapping_scale):
+        coord = tree.nodes.new("ShaderNodeTexCoord")
+        coord.location = (-900, 0)
+        mapping = tree.nodes.new("ShaderNodeMapping")
+        mapping.location = (-720, 0)
+        mapping.inputs["Scale"].default_value = mapping_scale
+        _link(tree, coord, "Object", mapping, "Vector")
+        return mapping
+
+    def ramp(colors, location=(-260, 120)):
+        node = tree.nodes.new("ShaderNodeValToRGB")
+        node.location = location
+        elements = node.color_ramp.elements
+        elements[0].position, elements[0].color = colors[0]
+        elements[1].position, elements[1].color = colors[-1]
+        for position, color in colors[1:-1]:
+            element = elements.new(position)
+            element.color = color
+        return node
+
+    def bump(source_node, source_socket, strength=0.25, distance=0.02):
+        node = tree.nodes.new("ShaderNodeBump")
+        node.location = (-40, -260)
+        node.inputs["Strength"].default_value = strength
+        node.inputs["Distance"].default_value = distance
+        _link(tree, source_node, source_socket, node, "Height")
+        _link(tree, node, "Normal", principled, "Normal")
+        return node
+
+    if name == "wood":
+        mapping = coord_chain((scale, scale * 0.35, scale))
+        wave = tree.nodes.new("ShaderNodeTexWave")
+        wave.location = (-520, 120)
+        wave.wave_type = "BANDS"
+        wave.bands_direction = "X"
+        wave.inputs["Scale"].default_value = 6.0
+        wave.inputs["Distortion"].default_value = 6.0
+        wave.inputs["Detail"].default_value = 4.0
+        _link(tree, mapping, "Vector", wave, "Vector")
+        colors = ramp([(0.0, _shade(base, 0.55)), (0.45, base), (0.72, _shade(base, 1.18)), (1.0, _shade(base, 0.7))])
+        _link(tree, wave, "Fac", colors, "Fac")
+        _link(tree, colors, "Color", principled, "Base Color")
+        bump(wave, "Fac", strength=0.15, distance=0.01)
+        set_input(principled, "roughness", 0.55)
+    elif name == "marble":
+        mapping = coord_chain((scale * 0.6, scale * 0.6, scale * 0.6))
+        noise = tree.nodes.new("ShaderNodeTexNoise")
+        noise.location = (-520, 120)
+        noise.inputs["Scale"].default_value = 3.0
+        noise.inputs["Detail"].default_value = 8.0
+        noise.inputs["Roughness"].default_value = 0.85
+        _link(tree, mapping, "Vector", noise, "Vector")
+        colors = ramp([(0.0, _shade(base, 0.35)), (0.08, _shade(base, 0.55)), (0.16, base), (1.0, _shade(base, 1.05))])
+        _link(tree, noise, "Fac", colors, "Fac")
+        _link(tree, colors, "Color", principled, "Base Color")
+        set_input(principled, "roughness", 0.18)
+        set_input(principled, "coat", 0.4)
+    elif name == "brushed_metal":
+        mapping = coord_chain((scale * 60.0, scale * 0.6, scale * 0.6))
+        noise = tree.nodes.new("ShaderNodeTexNoise")
+        noise.location = (-520, 120)
+        noise.inputs["Scale"].default_value = 5.0
+        noise.inputs["Detail"].default_value = 2.0
+        _link(tree, mapping, "Vector", noise, "Vector")
+        rough = ramp([(0.0, (0.22, 0.22, 0.22, 1.0)), (1.0, (0.48, 0.48, 0.48, 1.0))], location=(-260, -80))
+        _link(tree, noise, "Fac", rough, "Fac")
+        _link(tree, rough, "Color", principled, "Roughness")
+        bump(noise, "Fac", strength=0.08, distance=0.002)
+        set_input(principled, "metallic", 1.0)
+        set_input(principled, "roughness", 0.35)
+    elif name in {"fabric", "leather"}:
+        mapping = coord_chain((scale * 14.0, scale * 14.0, scale * 14.0))
+        voronoi = tree.nodes.new("ShaderNodeTexVoronoi")
+        voronoi.location = (-520, 120)
+        voronoi.inputs["Scale"].default_value = 6.0
+        _link(tree, mapping, "Vector", voronoi, "Vector")
+        colors = ramp([(0.0, _shade(base, 0.82)), (1.0, _shade(base, 1.08))])
+        _link(tree, voronoi, "Distance", colors, "Fac")
+        _link(tree, colors, "Color", principled, "Base Color")
+        bump(voronoi, "Distance", strength=0.35 if name == "fabric" else 0.5, distance=0.01)
+        set_input(principled, "roughness", 0.9 if name == "fabric" else 0.65)
+        if name == "fabric":
+            set_input(principled, "sheen", 0.6)
+    elif name == "stone":
+        mapping = coord_chain((scale, scale, scale))
+        noise = tree.nodes.new("ShaderNodeTexNoise")
+        noise.location = (-520, 120)
+        noise.inputs["Scale"].default_value = 5.0
+        noise.inputs["Detail"].default_value = 7.0
+        _link(tree, mapping, "Vector", noise, "Vector")
+        colors = ramp([(0.0, _shade(base, 0.6)), (0.55, base), (1.0, _shade(base, 1.2))])
+        _link(tree, noise, "Fac", colors, "Fac")
+        _link(tree, colors, "Color", principled, "Base Color")
+        bump(noise, "Fac", strength=0.6, distance=0.05)
+        set_input(principled, "roughness", 0.95)
+    elif name == "plastic":
+        set_input(principled, "roughness", 0.32)
+        set_input(principled, "coat", 0.5)
+    elif name == "ceramic":
+        set_input(principled, "roughness", 0.12)
+        set_input(principled, "coat", 0.7)
+    elif name == "glass":
+        set_input(principled, "roughness", 0.05)
+        set_input(principled, "transmission", 1.0)
+        set_input(principled, "ior", float(params.get("ior") or 1.45))
+        set_input(principled, "alpha", 1.0)
+    elif name == "emissive":
+        set_input(principled, "emission_color", base)
+        set_input(principled, "emission_strength", float(params.get("emission_strength") or 3.0))
+        set_input(principled, "roughness", 0.4)
+    return name
+
+
 @registry.command("material.create")
 def material_create(server, params):
     name = str(params.get("name") or "Material")
@@ -115,11 +280,14 @@ def material_create(server, params):
 
 
 def material_apply(material, params):
-    """把参数写进材质（create/set 共用）。"""
-    node = principled_node(material)
+    """把参数写进材质（create/set 共用）。preset 先建节点图，显式参数再覆盖。"""
     applied = {}
+    preset = params.get("preset")
+    if preset:
+        applied["preset"] = apply_preset(material, preset, params)
+    node = principled_node(material)
     color = parse_color(params)
-    if color is not None:
+    if color is not None and not preset:
         if set_input(node, "base_color", color):
             applied["base_color"] = [round(item, 4) for item in color]
     for key in ("metallic", "roughness", "ior", "emission_strength", "transmission", "specular", "sheen", "coat"):
@@ -159,6 +327,8 @@ def material_assign(server, params):
     material = bpy.data.materials.get(name)
     if material is None:
         material = bpy.data.materials.new(name)
+        material_apply(material, params)
+    elif params.get("preset") or params.get("color") or params.get("hex"):
         material_apply(material, params)
     targets = helpers.objects_from(params)
     assigned = []
@@ -246,7 +416,7 @@ def restore_world_strength(snapshot):
         pass
 
 
-def frame_camera(camera, targets, margin=1.25):
+def frame_camera(camera, targets, margin=1.25, direction=(1.0, -1.2, 0.7)):
     """把相机摆到能看见 targets 的位置（手动计算，不依赖视口）。"""
     points = []
     for obj in targets:
@@ -266,7 +436,7 @@ def frame_camera(camera, targets, margin=1.25):
     lens = camera_data.lens or 50.0
     half_angle = math.atan(sensor / (2.0 * lens))
     distance = (radius / math.tan(half_angle)) * margin
-    direction = Vector((1.0, -1.2, 0.7)).normalized()
+    direction = Vector(direction).normalized()
     camera.location = center + direction * distance
     look = (center - camera.location).normalized()
     camera.rotation_euler = look.to_track_quat("-Z", "Y").to_euler()
@@ -278,9 +448,45 @@ def frame_camera(camera, targets, margin=1.25):
     }
 
 
+#: 多视角自检的相机方向（front 朝 -Y 看、side 朝 +X、top 俯视、iso 斜视）。
+VIEW_DIRECTIONS = {
+    "front": (0.0, -1.0, 0.12),
+    "back": (0.0, 1.0, 0.12),
+    "side": (1.0, 0.0, 0.12),
+    "left": (-1.0, 0.0, 0.12),
+    "top": (0.001, -0.001, 1.0),
+    "iso": (1.0, -1.2, 0.7),
+}
+
+
 @registry.command("render.image")
 def render_image(server, params):
-    """渲染一张 PNG。返回文件路径，DSH 侧可再用 read_image 查看。"""
+    """渲染 PNG。views=[front,side,top,iso] 时一次出多视角图供自检比例。"""
+    views = params.get("views")
+    if isinstance(views, (list, tuple)) and views:
+        filepath = params.get("filepath")
+        if not filepath:
+            raise protocol.CommandError("render.image 需要 filepath。", code="BAD_REQUEST")
+        root, ext = os.path.splitext(os.path.abspath(str(filepath)))
+        rendered = []
+        for view in views:
+            key = str(view).strip().lower()
+            if key not in VIEW_DIRECTIONS:
+                raise protocol.CommandError(
+                    f"不支持的 view：{view}（可用：{', '.join(sorted(VIEW_DIRECTIONS))}）",
+                    code="BAD_VIEW",
+                )
+            single = {k: v for k, v in params.items() if k != "views"}
+            single["filepath"] = f"{root}.{key}{ext or '.png'}"
+            single["camera"] = "auto"
+            single["_direction"] = VIEW_DIRECTIONS[key]
+            result = render_image(server, single)
+            rendered.append({"view": key, "path": result["path"], "bytes": result["bytes"]})
+        return {
+            "views": rendered,
+            "paths": [item["path"] for item in rendered],
+            "hint": "逐张用 read_image 看：front 查左右比例、side 查深度、top 查平面布局、iso 看整体。",
+        }
     scene = bpy.context.scene
     render = scene.render
     filepath = params.get("filepath")
@@ -325,7 +531,8 @@ def render_image(server, params):
     frame_info = None
     if should_frame:
         targets = helpers.resolve_targets(params)
-        frame_info = frame_camera(camera, targets, float(params.get("margin") or 1.25))
+        frame_info = frame_camera(camera, targets, float(params.get("margin") or 1.25),
+                                  tuple(params.get("_direction") or (1.0, -1.2, 0.7)))
     scene.camera = camera
 
     render.filepath = filepath
