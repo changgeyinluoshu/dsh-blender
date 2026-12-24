@@ -2,6 +2,16 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.2.0
+
+为「一句话建精细模型」补齐建模能力（25 个工具、36 个桥命令）：
+
+- **新工具** `blender_create_curve`（贝塞尔曲线 + bevel 管线/把手）、`blender_lathe`（车削旋转体：花瓶/杯子/灯罩）、`blender_create_text`（3D 文字）、`blender_array`（径向/镜像/沿路径阵列）、`blender_batch`（一次执行最多 200 步命令）；
+- **程序材质预设**：`blender_material preset=wood/marble/brushed_metal/fabric/leather/stone/plastic/ceramic/glass/emissive`，节点图自动拼装，color/hex 定主色、texture_scale 定纹理密度；
+- **多视角自检**：`blender_render_view views=[front,side,top,iso]` 一次出四张取景图，agent 看图修正比例；
+- **建模配方** `docs/recipes.md`：精细建模工作流（尺寸表、拆部件、倒角+细分+程序材质、四图自检迭代）+ 餐椅/台灯/花瓶插花/汽车/房子五个完整配方；
+- 离线单测增至 15 项（新工具参数传递、batch 转发、预设与多视角透传）。
+
 ## 0.1.0
 
 首个可用版本。
