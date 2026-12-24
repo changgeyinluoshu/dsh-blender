@@ -1281,20 +1281,56 @@ ATMOSPHERE = {
                  "world": (0.68, 0.72, 0.79), "world_strength": 0.75,
                  "fog": {"color": (0.73, 0.76, 0.81), "density": 0.0028}},
     # 赛博朋克：深蓝紫环境 + 粉/青/紫霓虹点光 + 紫雾（花海地铁夜景）
-    "cyberpunk": {"sun_energy": 0.25, "sun_color": (0.55, 0.6, 1.0), "sun_elevation": 30, "sun_angle": 1.0,
-                  "world": (0.05, 0.04, 0.16), "world_strength": 0.5,
-                  "fog": {"color": (0.16, 0.08, 0.30), "density": 0.0055},
+    # v0.5.1 实测调亮：太阳 0.25→0.7、雾 0.0055→0.0032、曝光 +0.22，
+    # 霓虹点光从轨道外侧/后墙外扩到站台侧+列车侧各三盏（原三盏照不到
+    # 列车朝站台那侧，整面全黑，需用户手加补光）。
+    "cyberpunk": {"sun_energy": 0.7, "sun_color": (0.55, 0.6, 1.0), "sun_elevation": 30, "sun_angle": 1.0,
+                  "world": (0.07, 0.06, 0.20), "world_strength": 0.65, "exposure": 0.22,
+                  "fog": {"color": (0.16, 0.08, 0.30), "density": 0.0032},
                   "neon_lights": [("GameNeonPink", (-18, -7, 5), "#ff4fa3", 900),
                                   ("GameNeonCyan", (18, -7, 5), "#22d3ee", 900),
-                                  ("GameNeonViolet", (0, 11, 7), "#8b5cf6", 700)]},
+                                  ("GameNeonViolet", (0, -9, 7), "#8b5cf6", 700),
+                                  ("GameNeonPlatformPink", (-16, 6.5, 4.5), "#ff4fa3", 650),
+                                  ("GameNeonPlatformWhite", (0, 6.5, 4.8), "#cfe6ff", 550),
+                                  ("GameNeonPlatformCyan", (16, 6.5, 4.5), "#22d3ee", 650)]},
     "neon": None,  # cyberpunk 别名（下方解析）
     # 花海黄昏：粉橙晚霞 + 玫瑰雾 + 一盏粉霓虹补光（Bloomline 黄昏版）
     "bloom_dusk": {"sun_energy": 2.6, "sun_color": (1.0, 0.45, 0.42), "sun_elevation": 6, "sun_angle": 1.4,
                    "world": (0.85, 0.42, 0.52), "world_strength": 0.5,
-                   "fog": {"color": (0.88, 0.48, 0.58), "density": 0.004},
-                   "neon_lights": [("GameNeonPink", (0, -8, 4), "#ff6fae", 450)]},
+                   "fog": {"color": (0.88, 0.48, 0.58), "density": 0.003},
+                   "neon_lights": [("GameNeonPink", (0, -8, 4), "#ff6fae", 450),
+                                  ("GameNeonPlatformPink", (0, 6.5, 4.5), "#ff8fbe", 350)]},
 }
 ATMOSPHERE["neon"] = ATMOSPHERE["cyberpunk"]
+
+
+def _resolve_fog(value, preset):
+    """fog 参数归一化：None/True=预设雾，False=关雾，dict=自定义。
+
+    dict 可只给 density 或 color（缺项用预设/默认补齐）；color 接受
+    [r,g,b] 或 #rrggbb。非法类型给中文友好报错（v0.5.0 传 fog=true
+    会把 bool 当 dict 下标，报 'bool' object is not subscriptable）。
+    """
+    if value is None or value is True:
+        return preset["fog"]
+    if value is False:
+        return None
+    if isinstance(value, dict):
+        base = preset["fog"] or {"color": (0.5, 0.5, 0.6), "density": 0.003}
+        color = value.get("color", base["color"])
+        if isinstance(color, str):
+            color = _hex_linear(color)
+        try:
+            density = float(value.get("density", base["density"]))
+            color = tuple(float(c) for c in color[:3])
+        except (TypeError, ValueError, IndexError):
+            raise protocol.CommandError(
+                "fog 字典格式不对：density 要数字，color 要 [r,g,b] 或 #rrggbb",
+                code="BAD_REQUEST", hint='例：fog={"density": 0.003, "color": "#2a1445"}，或 fog=true/false')
+        return {"color": color, "density": density}
+    raise protocol.CommandError(
+        f"fog 参数类型不对（收到 {type(value).__name__}）：要 true/false 或字典",
+        code="BAD_REQUEST", hint='fog=true 用预设雾，fog=false 关雾，fog={"density":0.003} 自定义')
 
 
 @registry.command("game.atmosphere")
@@ -1335,7 +1371,7 @@ def game_atmosphere(server, params):
         bg.inputs[0].default_value = (*preset["world"], 1.0)
         bg.inputs[1].default_value = preset["world_strength"]
 
-    fog = params.get("fog", preset["fog"])
+    fog = _resolve_fog(params.get("fog", None), preset)
     for node in list(world.node_tree.nodes):
         if node.name == "GameFog":
             world.node_tree.nodes.remove(node)
@@ -1357,6 +1393,12 @@ def game_atmosphere(server, params):
         _point_light(light_name, light_loc, _hex_linear(hex_color), energy)
         neon_count += 1
 
+    exposure = params.get("exposure", preset.get("exposure"))
+    if exposure is not None:
+        try:
+            scene.view_settings.exposure = float(exposure)
+        except Exception:
+            pass
     if params.get("standard_color", True):
         try:
             scene.view_settings.view_transform = "Standard"
