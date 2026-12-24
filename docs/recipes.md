@@ -109,3 +109,40 @@
 - 「做一盏布艺灯罩的台灯，灯泡要发光」
 - 「建一辆红色小汽车，风格化一点没关系，轮子要贴地」
 - 「盖一栋小房子，有门有窗有烟囱，傍晚的感觉」
+
+## 游戏场景：低多边形村庄（完整配方）
+
+一句话示例：「用 Blender 搭一个低多边形游戏村庄：起伏地形、一条土路、五栋房子、
+散布松树和石头，黄昏光照，渲染给我看，再导出 Godot 用的 GLB。」
+
+按这个顺序走（顺序重要：地形先行，散布才能贴地）：
+
+1. **地形** `blender_terrain size=60 resolution=48 height=4 flat_radius=13 seed=7`
+   ——中心压平放村庄，四周起伏，按高度分色（沙/草/岩/雪）。
+2. **道路** `blender_prop kind=road points=[[-28,0,0.02],[-10,2,0.02],[8,-2,0.02],[28,0,0.02]] width=3.5`
+   ——折线带状路面，略高于地面防穿插。
+3. **房子**×5 `blender_prop kind=house`，沿路两侧错开：
+   `location=[-9,6,0] rotation_z=170`、`[-3,-7,0] rotation_z=10`、`[4,7,0] rotation_z=185`、
+   `[10,-6,0] rotation_z=-8`、`[0,11,0] rotation_z=160`；wall_color/roof_color 每栋换一档
+   （奶油/浅蓝/浅粉墙 + 红/棕/灰蓝屋顶），width 4.5–6、wall_height 2.6–3.2 微调。
+   正面（门窗）在 -Y 侧，rotation_z 让正面朝路。
+4. **路灯**×4 `blender_prop kind=lamp location=[-12,2.5,0]` 等沿路布点，黄昏场景灯光点亮。
+5. **围栏** `blender_prop kind=fence location=[-3,-10,0] length=8` 给一栋房子围院子。
+6. **散布植被**：先 `blender_prop kind=tree name=Tree location=[0,0,-50]`（藏到地下当源对象，
+   或建完移到散布区外），再
+   `blender_scatter source=Tree count=140 area_radius=28 avoid_radius=14 seed=3`
+   ——避开村庄中心、射线贴地、随机缩放旋转、linked 共享网格。
+   石头同理：`blender_prop kind=rock name=Rock` 后
+   `blender_scatter source=Rock count=60 area_radius=26 avoid_radius=12 seed=5 collection=Props`。
+7. **氛围** `blender_atmosphere preset=sunset`（或 day/night/overcast）。
+8. **自检** `blender_render_view views=["iso","top"]`：iso 看整体氛围，top 查布局
+   （房子有没有压路、树有没有长进屋里）；有问题调 avoid_radius/位置重散布。
+9. **导出** `blender_export preset=godot`（GLB）/ `preset=unity`（FBX）/ `preset=unreal`（FBX 三角化）。
+
+组织约定：对象自动进 Terrain / Buildings / Props / Vegetation / Lighting 集合，
+引擎里可按集合分层。散布默认 linked 共享网格——Blender 里改源树全森林跟着变，
+导出 GLB 时展开为独立节点，几百棵树文件体积可控，上千棵请考虑引擎侧实例化。
+
+常见翻车：树长在屋顶上 → avoid_radius 太小或房子在平坦区外；道路被地形埋掉 →
+道路 z 抬高到 0.05 或加大 flat_radius；黄昏太暗 → atmosphere 换 day 或加 sun_energy；
+导出到引擎比例不对 → 确认场景单位为米，preset 已处理轴向，引擎导入缩放保持 1。
