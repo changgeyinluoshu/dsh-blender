@@ -138,7 +138,14 @@ def export_file(server, params):
     size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
     if size == 0:
         raise protocol.CommandError(f"导出后文件为空：{filepath}", code="EMPTY_OUTPUT")
+    notes = {
+        "godot": "Godot：GLB 直接拖入场景，Y-up 已转换；碰撞体在 Godot 里用网格生成或加 -col 后缀节点。",
+        "unity": "Unity：FBX 导入后检查 Scale Factor 与材质贴图路径；轴心为建模原点，道具请以底部中心为原点建模。",
+        "unreal": "Unreal：FBX 已三角化；导入时确认单位（cm）与法线，材质需在 UE 里重连。",
+    }
     return {
+        "preset": params.get("preset"),
+        "engine_note": notes.get(str(params.get("preset") or "")),
         "path": filepath,
         "format": fmt,
         "bytes": size,
@@ -204,7 +211,14 @@ def import_file(server, params):
     bpy.context.view_layer.update()
     if created:
         helpers.select_only(created, active=created[0])
+    notes = {
+        "godot": "Godot：GLB 直接拖入场景，Y-up 已转换；碰撞体在 Godot 里用网格生成或加 -col 后缀节点。",
+        "unity": "Unity：FBX 导入后检查 Scale Factor 与材质贴图路径；轴心为建模原点，道具请以底部中心为原点建模。",
+        "unreal": "Unreal：FBX 已三角化；导入时确认单位（cm）与法线，材质需在 UE 里重连。",
+    }
     return {
+        "preset": params.get("preset"),
+        "engine_note": notes.get(str(params.get("preset") or "")),
         "path": filepath,
         "format": fmt,
         "imported": [helpers.describe_object(obj) for obj in created],
