@@ -256,8 +256,10 @@ atmosphere 已设 Standard，别切回 AgX；视口里没霓虹感 → 切材质
    云台 sphere+镜头 cylinder。先 `blender_render_view views=[front,side,iso]`
    看剪影比例，不对先改尺寸表，别急着加细节。
 3. **装配对齐**：涵道 `blender_assemble action=align target=Body mode=center axes=yz
-   offset=[±0.55,0,0.05]` 左右对称落位；云台 `mode=min axes=z` 挂机身底部；
-   整机 `snap_to_ground` 贴地检查起落架高度。
+   offset=[±0.55,0,0.05]` 左右对称落位（offset 三轴独立生效，axes=yz 时
+   x 偏移照样加）；**桨叶必须 `align_by=origin`**——三叶桨包围盒中心≠旋转
+   轴心（实测差约 0.035m），按 bbox 对齐会偏心，转起来晃；轮子同理。
+   云台 `mode=min axes=z` 挂机身底部；整机 `snap_to_ground` 贴地检查起落架高度。
 4. **细节与材质**：色带、进气口、天线、螺丝点缀；深灰哑光
    （roughness 0.7）+ 橙色色带 + 镜头玻璃（glass 预设）。
 5. **QA 体检** `blender_mesh_qa triangle_budget=2500`：看总三角面
@@ -277,7 +279,8 @@ atmosphere 已设 Standard，别切回 AgX；视口里没霓虹感 → 切材质
    `verification.ok=true` 才算交付。FBX 给 Unity/Unreal 同理换 preset。
 10. **参考图迭代**（有图时）：轮廓轮→结构轮→氛围轮，每轮渲染对比只改一类。
 
-常见翻车：减面把涵道内壁减穿 → 提高该件预算或 symmetry 减面；
+常见翻车：桨叶偏心/旋转晃动 → 对齐时加 `align_by=origin`（bbox 中心不是轴心）；
+减面把涵道内壁减穿 → 提高该件预算或 symmetry 减面；
 UV 覆盖率 <0.3 → angle_limit 加大到 80 或先三角化；
 回导尺寸差 100 倍 → FBX 单位 cm/m，preset 已处理仍差就查 scale；
 回导三角面差很多 → 修改器未烘焙（apply_modifiers 保持默认 true）。
