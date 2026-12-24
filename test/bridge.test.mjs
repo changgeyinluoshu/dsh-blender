@@ -332,6 +332,32 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     assert.equal(fake.requests.at(-1).params.tilt, 0.08)
     const prop = tools.find((t) => t.name === 'blender_prop')
     assert.ok(prop.parameters.properties.kind.enum.includes('flower'))
+    // v0.5 花海地铁：新 kind 枚举 + 参数透传 + cyberpunk 氛围
+    for (const kind of ['station_platform', 'train', 'track', 'neon_sign', 'tunnel_arch']) {
+      assert.ok(prop.parameters.properties.kind.enum.includes(kind), kind)
+    }
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'train', cars: 3, car_length: 18, accent_color: '#ff4fa3', sign_text: 'BLOOMLINE' }, {})
+    assert.equal(fake.requests.at(-1).params.kind, 'train')
+    assert.equal(fake.requests.at(-1).params.cars, 3)
+    assert.equal(fake.requests.at(-1).params.accent_color, '#ff4fa3')
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'station_platform', length: 60, sign_text: '花海站 BLOOMLINE', screen_doors: true }, {})
+    assert.equal(fake.requests.at(-1).params.sign_text, '花海站 BLOOMLINE')
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'neon_sign', text: '花海地铁', color: '#22d3ee' }, {})
+    assert.equal(fake.requests.at(-1).params.text, '花海地铁')
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'flower', glow: true, glow_strength: 1.6 }, {})
+    assert.equal(fake.requests.at(-1).params.glow, true)
+    await tools.find((t) => t.name === 'blender_scatter').execute(
+      { source: 'GlowFlower', count: 1200, area_size: [70, 6], align_ground: false }, {})
+    assert.deepEqual(fake.requests.at(-1).params.area_size, [70, 6])
+    await tools.find((t) => t.name === 'blender_atmosphere').execute({ preset: 'cyberpunk' }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'game.atmosphere')
+    assert.equal(fake.requests.at(-1).params.preset, 'cyberpunk')
+    const atmo = tools.find((t) => t.name === 'blender_atmosphere')
+    assert.ok(atmo.parameters.properties.preset.enum.includes('bloom_dusk'))
   } finally {
     await fake.close()
   }
