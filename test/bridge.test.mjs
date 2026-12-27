@@ -329,6 +329,11 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     assert.equal(fake.requests.at(-1).params.blades, 9)
     await tools.find((t) => t.name === 'blender_prop').execute({ kind: 'tree', variant: 'autumn', layers: 5 }, {})
     assert.equal(fake.requests.at(-1).params.variant, 'autumn')
+    // v0.7.1：树去假新参数透传
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'tree', style: 'round', jitter: 0.8, branches: 6, seed: 7 }, {})
+    assert.equal(fake.requests.at(-1).params.jitter, 0.8)
+    assert.equal(fake.requests.at(-1).params.branches, 6)
     await tools.find((t) => t.name === 'blender_terrain').execute({ shape: 'island', seed: 7 }, {})
     assert.equal(fake.requests.at(-1).params.shape, 'island')
     await tools.find((t) => t.name === 'blender_scatter').execute({ source: 'Grass', count: 500, vary_color: true, tilt: 0.08 }, {})
@@ -369,7 +374,7 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     const atmo = tools.find((t) => t.name === 'blender_atmosphere')
     assert.ok(atmo.parameters.properties.preset.enum.includes('bloom_dusk'))
     // v0.7 古典建筑：新 kind 枚举 + 参数透传 + 坐标标尺工具
-    for (const kind of ['column', 'colonnade', 'arch', 'dome', 'pediment', 'stairs', 'balustrade', 'facade']) {
+    for (const kind of ['column', 'colonnade', 'arch', 'dome', 'pediment', 'stairs', 'balustrade', 'facade', 'obelisk']) {
       assert.ok(prop.parameters.properties.kind.enum.includes(kind), kind)
     }
     await tools.find((t) => t.name === 'blender_prop').execute(
@@ -386,8 +391,18 @@ test('游戏场景工具与导出预设转发到桥', async () => {
       { action: 'place', location: [1, 2, 3], radius: 6 }, {})
     assert.equal(fake.requests.at(-1).cmd, 'game.marker')
     assert.deepEqual(fake.requests.at(-1).params.location, [1, 2, 3])
+    // v0.7.1：obelisk 方尖碑参数透传（不再用 column plain 冒充）
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'obelisk', height: 13, base_width: 1.7, location: [0, -42, 0] }, {})
+    assert.equal(fake.requests.at(-1).params.kind, 'obelisk')
+    assert.equal(fake.requests.at(-1).params.base_width, 1.7)
+    assert.deepEqual(fake.requests.at(-1).params.location, [0, -42, 0])
     await tools.find((t) => t.name === 'blender_marker').execute({ action: 'clear' }, {})
     assert.equal(fake.requests.at(-1).params.action, 'clear')
+    // v0.7.1：marker 说明须告知 center_distance 与大半径（joined 包围盒坑）
+    const marker = tools.find((t) => t.name === 'blender_marker')
+    assert.ok(marker.description.includes('center_distance'))
+    assert.ok(marker.description.includes('radius=22'))
   } finally {
     await fake.close()
   }

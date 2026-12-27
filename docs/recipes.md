@@ -144,6 +144,9 @@
    - 树：`blender_prop kind=tree name=Tree location=[0,0,-50] seed=2` →
      `blender_scatter source=Tree count=140 area_radius=28 avoid_radius=14 seed=3`；
      想要秋色林再建一棵 `variant=autumn` 的源散布 40 棵点缀；
+     树冠已噪声位移+深浅三档叶色（`jitter` 0-1 调不规则度、
+     `branches` 调分枝数），换 seed 剪影明显不同；散布换色按
+     档位重抽，秋/春/雪变体不会被换成绿；
    - 石头：`blender_prop kind=rock name=Rock location=[0,0,-50]` →
      `blender_scatter source=Rock count=60 area_radius=26 avoid_radius=12 seed=5 collection=Props`；
    - **点缀层**：`blender_prop kind=grass name=Grass location=[0,0,-50]` →
@@ -286,7 +289,7 @@ UV 覆盖率 <0.3 → angle_limit 加大到 80 或先三角化；
 回导三角面差很多 → 修改器未烘焙（apply_modifiers 保持默认 true）。
 
 
-## 古典建筑：大教堂 Cathedral（完整配方，v0.7）
+## 古典建筑：大教堂 Cathedral（完整配方，v0.7，v0.7.1 实测修正）
 
 一句话示例：「建一座圣彼得式大教堂：宽台阶、科林斯柱廊立面、三角楣、
 大穹顶带采光亭、两侧小塔，广场弧形柱廊环抱、中间方尖碑，黄昏光照，
@@ -305,7 +308,7 @@ UV 覆盖率 <0.3 → angle_limit 加大到 80 或先三角化；
 | 大穹顶 | 半径 8，鼓座高 4.4，16 肋，采光亭+十字，顶高约 42 | `dome` |
 | 双塔 | 塔身 6.4×6.4×19，拱窗洞+栏杆+小穹顶半径 2.9 | `arch`+`balustrade`+`dome` |
 | 广场柱廊 | 左右弧臂半径 30、扫角 64°、11 柱高 7，多立克 | `colonnade arc_radius=30` |
-| 方尖碑 | 光面柱高 13 + 金字塔尖，广场中心 | `column style=plain` |
+| 方尖碑 | 总高 13，柱身底宽 1.7，广场中心 y=-42 | `obelisk` |
 
 ### 步骤（顺序：台阶→立面→柱廊→中殿→穹顶→双塔→广场）
 
@@ -325,19 +328,33 @@ UV 覆盖率 <0.3 → angle_limit 加大到 80 或先三角化；
    铜绿色 `dome_color` 默认 #64857a；想要石色穹顶传石材色。
 6. **双塔**：x=±20.5 塔身盒体，`arch` 做钟楼拱窗洞贴塔正面，
    `balustrade` 围塔顶，`dome radius=2.9` 扣塔顶。
-7. **广场**：弧形柱廊圆心对准广场中心——`arc_radius=30 arc_angle=64
-   count=11 height=7`，左右臂 `rotation_z=∓58`，位置按
-   `loc = 广场中心 - Rot*(0,30)` 算（配方脚本里有现成公式）；
-   方尖碑 `column style=plain height=13` + 基座 + 四棱锥尖；
+7. **广场**：弧形柱廊圆心对准广场中心 C=(0,-42)——
+   `arc_radius=30 arc_angle=64 count=11 height=7`，左右臂
+   `rotation_z=∓58°`。定位公式（v0.7.1 写死，别再自己推）：
+   弧柱廊构件原点不在圆心，圆心在构件 +Y 方向 arc_radius 处，
+   所以 `loc = C - Rot(θ)·(0, R)`，θ 为 rotation_z、R=arc_radius。
+   数值例子：C=(0,-42)、R=30 → θ=+58° 时 loc≈(25.44,-57.9,0)，
+   θ=-58° 时 loc≈(-25.44,-57.9,0)，两臂对称环抱。
+   方尖碑用 `obelisk height=13 base_width=1.7 location=[0,-42,0]`
+   ——**y=-42 偏移写死**，漏了它会落在原点跑进中殿里被吞掉，
+   广场只剩基座（v0.7.0 实测坑）；也别拿 `column style=plain`
+   圆柱冒充方尖碑，v0.7.1 起有专用 kind。
    两侧 `arch` 做广场侧门，`balustrade` 围台基前缘。
 8. **氛围与机位**：`blender_atmosphere preset=sunset fog=false
    sun_azimuth=-32 sun_elevation=22`（低角度长阴影、暖窗发光）；
-   正面广角机位 (0,-92,17) 看向 (0,4,15)、镜头 33mm；
+   正面广角机位 **(0,-108,40) 看向 (0,-22,9)、镜头 24mm**
+   （v0.7.0 的 33mm 机位在弧形柱廊处水平半宽仅约 18.7m，
+   柱廊全在画外只剩影子，实测补 24mm 才拍全环抱）；
    侧俯瞰 (66,-58,34) 看向 (0,8,13) 查穹顶与弧形柱廊平面关系。
    至少渲染两角度再交付。
 9. **局部修正**：用户指着某处说「这里不对」时，先
-   `blender_marker action=place location=[x,y,z] radius=8` 放坐标
+   `blender_marker action=place location=[x,y,z] radius=22` 放坐标
    标尺，看回报的附近物体清单再动手，修完 `action=clear`。
+   radius 别用 8：每个 prop 是 joined 单对象、包围盒巨大，
+   在穹顶处 radius=8 只回报穹顶自己；放大到 22 才看得到
+   基座、屋脊、屋面板、中殿。回报里 `center_distance`
+   （到包围盒中心距离）比 `distance`（到包围盒最近距离，
+   大件常为 0）更能分远近，已按它排序。
 
 常见翻车：穹顶悬空/沉进屋顶 → dome 原点在鼓座底，z 必须等于
 基座顶面；柱廊檐部与三角楣错位 → pediment 的 z = 台基顶+0.3+
