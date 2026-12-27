@@ -1,6 +1,6 @@
 # dsh-blender-studio
 
-> Let DeepSeek Harness (DSH) agents **model in Blender**: primitives, mesh edits, modifiers, booleans, materials, renders and exports — straight from the chat.
+> Let DeepSeek Harness (DSH) agents **model in Blender**: primitives, mesh edits, modifiers, booleans, materials, game scenes, classical architecture, renders and exports — straight from the chat. Also exposed over MCP for other agents (WorkBuddy, Claude Desktop, Cursor, VS Code…).
 
 [中文说明](README.md) · [Changelog](CHANGELOG.md)
 
@@ -9,6 +9,8 @@
 ## What you get
 
 Ask DSH: *"build a table in Blender, four legs, wood colour, render it for me"* and the agent will use `blender_*` tools to create geometry, cut a hole with a boolean, bevel edges, assign a material, render a preview (which it can inspect with `read_image`) and export GLB/FBX/OBJ/STL/USD.
+
+Beyond single objects, one sentence builds whole low-poly scenes: terrain, houses, roads, scattered trees (noise-displaced crowns, three-tone foliage, per-seed silhouettes), a flower-sea metro station, or a St. Peter's-style cathedral assembled from classical parts (columns, curved colonnades, arches, dome with lantern, pediment, stairs, balustrade, arched facade, obelisk). `blender_marker` drops a glowing coordinate ruler into the scene and reports nearby objects, so "fix that corner" becomes a precise instruction. Recipes live in [docs/recipes.md](docs/recipes.md); the bundled 3D-art Skill (`skill/SKILL.md`) teaches agents the modelling workflow.
 
 No cloud service, no npm dependencies, no Python packages: the DSH side is plain ESM JavaScript, the Blender side is a standard-library-only add-on.
 
@@ -43,7 +45,18 @@ Ask DSH for `blender_status`, or `blender_configure action=doctor` when somethin
 
 ## Tools
 
-`blender_status`, `blender_list_objects`, `blender_create_primitive`, `blender_select_objects`, `blender_transform_object`, `blender_duplicate_objects`, `blender_object_ops`, `blender_delete_objects`, `blender_mesh_edit`, `blender_modifier`, `blender_boolean`, `blender_material`, `blender_render_view`, `blender_screenshot`, `blender_export`, `blender_import`, `blender_scene`, `blender_file`, `blender_run_python`, `blender_configure` — 20 tools in total; see the [Chinese README](README.md#工具清单) for the full table.
+`blender_status`, `blender_list_objects`, `blender_create_primitive`, `blender_select_objects`, `blender_transform_object`, `blender_duplicate_objects`, `blender_object_ops`, `blender_delete_objects`, `blender_mesh_edit`, `blender_modifier`, `blender_boolean`, `blender_create_curve`, `blender_lathe`, `blender_create_text`, `blender_array`, `blender_batch`, `blender_material`, `blender_render_view`, `blender_screenshot`, `blender_export`, `blender_import`, `blender_scene`, `blender_file`, `blender_run_python`, `blender_terrain`, `blender_prop`, `blender_scatter`, `blender_atmosphere`, `blender_mesh_qa`, `blender_decimate`, `blender_uv_unwrap`, `blender_assemble`, `blender_marker`, `blender_configure` — 34 tools in total; see the [Chinese README](README.md#工具清单) for the full table.
+
+## MCP (other agents)
+
+Since v0.3.0 a zero-dependency MCP server exposes all 34 tools to MCP-capable agents:
+
+```bash
+node mcp/server.mjs            # stdio: WorkBuddy / Claude Desktop / Cursor / VS Code
+node mcp/server.mjs --http 9881  # local HTTP (binds 127.0.0.1 by default)
+```
+
+ChatGPT on the web can only reach remote MCP servers (tunnel + token); it cannot connect to local stdio directly. Per-client setup and security notes: [docs/multi-agent.md](docs/multi-agent.md).
 
 ## Configuration
 
@@ -52,7 +65,7 @@ Works with zero configuration (host `127.0.0.1`, port `9880`). Override via `ble
 ## Architecture
 
 ```text
-DSH plugin (20 blender_* tools)  ──TCP + NDJSON──▶  Blender add-on (29 commands)
+DSH plugin (34 blender_* tools)  ──TCP + NDJSON──▶  Blender add-on
 lib/bridge.js                                        dsh_server.py
                                                      └─ bpy work stays on Blender's main thread
 ```
@@ -63,7 +76,7 @@ One request per connection, UTF-8 NDJSON, loopback only, optional shared token.
 
 ```bash
 npm run check          # syntax (JS + add-on Python compile)
-npm test               # 11 offline unit tests
+npm test               # 19 offline unit tests
 npm run verify:load    # load the plugin in a real cordis context, validate schemas
 npm run test:addon     # pack -> unpack -> enable/disable in real Blender (19 checks)
 npm run test:blender   # full modelling run on real Blender (20 checks)
