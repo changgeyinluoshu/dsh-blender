@@ -1,6 +1,6 @@
 ---
 name: blender-3d-artist
-description: Work like a senior 3D / technical artist in Blender through the blender_* tools (dsh-blender-studio MCP/DSH plugin). Use whenever the user asks to model, build a scene, refine a rough model, decimate, UV unwrap, or export a game-ready asset — covers reference breakdown, proportion/size tables, poly budgets, assembly order, detail cues, mesh QA, decimation, UV, roundtrip-verified export, and render-compare iteration.
+description: Work like a senior 3D / technical artist in Blender through the blender_* tools (dsh-blender-studio MCP/DSH plugin). Use whenever the user asks to model, build a scene, refine a rough model, decimate, UV unwrap, or export a game-ready asset — covers task routing + production brief, reference-image analysis template and visual acceptance checklist, lowpoly/stylized style parameters, proportion/size tables, poly budgets, assembly order, detail cues, mesh QA, decimation, UV, LOD/collision/export specs per engine, observe/act closed-loop verification, roundtrip-verified export, and render-compare iteration.
 ---
 
 # Blender 3D 美术经验（dsh-blender-studio）
@@ -21,6 +21,51 @@ description: Work like a senior 3D / technical artist in Blender through the ble
 
 跳步是翻车主因：没定尺寸就拼、没 QA 就导出、减面后才发现
 UV 全碎——每步的检查点都在下面。
+
+## 路由与简报（动手前先填，别一上来就调工具）
+
+一句话任务最容易翻车在「没拆解就动手」：工具调了一串，
+比例/预算/导出目标全靠临场猜。先按需求类型路由到
+工具/配方组合，再填一张简报（Production Brief），
+简报没填完不动手；用户没给的信息按经验补并标注「假设」。
+
+### 路由表：需求 → 工具/配方组合
+
+| 需求类型 | 先走哪条线 | 主要工具 | 配方 |
+| --- | --- | --- | --- |
+| 单件道具（家具/灯具/器皿） | §1 拆解+尺寸表 → §2 大形→细节 → §4 成品工序 | 基本体/布尔/倒角；旋转体 `blender_lathe`；弯曲件 `blender_create_curve`；重复件 `blender_array` | recipes 配方一~三 |
+| 载具/机械（车/无人机） | 尺寸表+部件清单 → 拼装对齐 → QA/减面/UV/导出 | 基本体拼装 + `blender_assemble`（align/pivot）+ `blender_mesh_qa/decimate/uv_unwrap/export` | recipes 配方四、成品工序 |
+| 建筑单体（房子/立面） | 体量先行 → 构件拼装 → 细节件 | `blender_prop kind=house/facade/arch/pediment/stairs/balustrade` | recipes 配方五、大教堂 |
+| 古典/地标建筑 | §0 粗模定体量 → 构件库组装 → 24mm 级广角机位验收 | `kind=column/colonnade/dome/facade/obelisk` + `blender_marker` 定位 | recipes 大教堂 |
+| 游戏场景（村庄/街区） | 地形 → 建筑落点 → 散布 → 氛围 → 渲染验收 | `blender_terrain` + `blender_prop` + `blender_scatter` + `blender_atmosphere` | recipes 低多边形村庄 |
+| 氛围场景（地铁/赛博/夜景） | 构件组装 → 发光材质/霓虹 → 氛围预设 → 机位 | `kind=track/train/station_platform/neon_sign/tunnel_arch` + `atmosphere preset=cyberpunk/bloom_dusk` | recipes 花海地铁 |
+| 有参考图复刻 | §5 先交分析模板 → 相机对齐 → 最多 3 轮对比 | 渲染自检 + `blender_marker` + 按主体选上面任一行 | §5 |
+| 已有模型精修/交付 | 不重建：QA → 减面到预算 → UV → LOD/碰撞 → 导出回导 | `blender_mesh_qa/decimate/uv_unwrap/export verify_roundtrip=true` | recipes 成品工序、§9 |
+| 只改一处（用户截图指位置） | 先定位再动手，改完同机位对比 | `blender_marker` 读附近物体 → 局部改 → 清标记 | §0、§8 |
+
+路由原则：能用现成构件（prop kind）就别从基本体手搓；
+能散布（scatter linked）就别逐个摆；场景类先定机位再堆细节，
+画外堆再多也是白堆（大教堂柱廊出画的教训）。
+
+### Production Brief 模板（动手前填，交付时对照）
+
+```
+资产/场景名：
+目标：一句话说清做成什么样、给谁看（渲染图 / 游戏资产 / 演示）
+参考：有图贴图并附 §5 分析；没图写「无参考，按经验假设」
+风格：lowpoly / stylized / 写实倾向（参数见 §3.5）
+关键尺寸：长×宽×高（米）+ 部件尺寸表（§1）
+面数预算：总三角面上限 + 单件上限（§1 表格选档）
+材质：主色/辅色/点缀色 + 发光件清单
+机位：最终验收机位（位置/焦段/看向），场景类必填
+导出：引擎 godot/unity/unreal/不导出；格式与 preset（§9）
+验收标准：逐条可打勾（剪影/比例误差/预算内/QA 零问题/回导差异 0…）
+假设与推测：用户没给、agent 自行补的项逐条列明
+```
+
+简报的作用是把「做到什么程度算完」在动手前说死：
+中途想加细节先看预算还剩多少；交付说明（文末模板）
+逐条对照简报验收，没达到的写明原因，不含糊报完成。
 
 ## 0. 粗模 → 精修分阶段（先便宜，后旗舰）
 
@@ -101,6 +146,27 @@ UV 全碎——每步的检查点都在下面。
 - **光影氛围**：一盏主光定方向、环境光定色调、雾定纵深（`blender_atmosphere`）；
 - **地面承接**：物件要有落点（地基、阴影、贴地），浮空感毁一切。
 
+## 3.5 风格参数表（lowpoly / stylized，写死成规范少返工）
+
+村庄、花海地铁这类场景的风格不要靠手感，参数对表填。
+下表参数名均为工具真实参数；数值是经验起点，按简报调整。
+
+| 维度 | lowpoly（低多边形） | stylized（风格化） |
+| --- | --- | --- |
+| 单件面数 | 道具 100–800 三角面；树 300–1,000（咱们 pine 约 750、round 约 350）；房子 500–2,000 | 道具 800–3,000；主体建筑/载具 3k–15k，细节件可以密 |
+| 曲面段数 | 圆柱/球 8–16 段，剪影顺滑即可；地形 `blender_terrain resolution=32–64` | 16–32 段；地形 `resolution=64–128`，`height` 起伏更明显 |
+| 倒角 | 可有可无，锐边+平面着色就是风格；大件棱边 5–20mm 防「纸片感」 | 必倒角 2–10mm + 平滑着色，靠高光出层次（§2.4） |
+| 材质 | 纯色平面色块，`color_by_height=true` 让地形按高度分色带；粗糙度拉满、无贴图 | 主/辅/点缀三色分层（§3），粗糙度有对比；程序材质预设（木/石/金属）可用 |
+| 色板 | 高饱和、少色相：一场景 5–8 个主色，`vary_color=true` 在色板内抖动 | 色相更克制、明度分层；叶色三档（内暗外亮）就是 stylized 的分层法 |
+| 树/植被 | `kind=tree jitter=0.3–0.5`（更几何）、`branches=0–2`、`layers=3–4` | `jitter=0.65`（默认）、`branches=4`、`layers=4–5`，`variant` 按季节选 |
+| 散布密度 | 疏：`blender_scatter count` 按面积约 1 棵/40–80㎡，`scale_range=[0.8,1.3]`，`tilt≤0.05` | 密：1 棵/15–40㎡ + 草/花点缀（`kind=grass/flower`），`scale_range=[0.7,1.45]`（默认） |
+| 光照氛围 | `blender_atmosphere preset=day/sunset`，雾关或极淡，阴影硬朗 | `preset=sunset/bloom_dusk/cyberpunk`，雾定纵深（`fog`），发光件 `glow=true` 当视觉锚点 |
+| 验收机位 | 35–50mm 中焦，剪影和色块可读为准 | 24–35mm 带环境叙事，近景看细节件与材质分层 |
+
+两档共同纪律：风格选定写进简报，中途不混搭
+（lowpoly 场景里塞一件高面数写实道具最出戏）；
+面数超预算先减散布密度和段数，不砍主体剪影。
+
 ## 4. 成品工序：粗模 → 可导出
 
 顺序不能乱（减面会动拓扑，UV 必须在减面之后）：
@@ -122,14 +188,56 @@ UV 全碎——每步的检查点都在下面。
    尺寸/材质，差异当场报。没验证过的导出不算交付。
 6. **渲染自检** `blender_render_view views=[front,side,top,iso]`。
 
-## 5. 参考图迭代法（灯塔式三轮）
+## 5. 参考图迭代法（先分析、相机对齐、最多三轮）
 
-有参考图时不要一次到位，分三轮渲染对比：
+有参考图时不要一次到位，也不要看一眼就开建。
+顺序是：先交分析 → 相机对齐 → 三轮对比 → 按清单验收。
+
+### 5.1 参考图分析模板（动手前先填，填完给用户/自己看）
+
+```
+主体：是什么，一句话；画面里占多大比例（宽/高各占几分之几）
+构图：主体位置（居中/三分法）、前景/中景/背景各有什么、引导线
+比例：长宽高比 + 部件占比（用「几个头/几分之几」记，§1）
+尺寸推测：拿已知物当尺（门 2.1m、人 1.7m、车宽 1.8m）推主体米数，
+          推测值标注「推测」，不确定区间写出来
+色板：主色/辅色/点缀色各取一个近似 hex + 明暗关系（谁最亮谁最暗）
+光线：光源方向（左上/右后…）、色温（暖/冷）、阴影软硬、有无雾/辉光
+相机：估计焦段（广角透视强/长焦压缩）、机位高度（俯/平/仰）、
+      主体在画面中的透视变形程度
+材质分区：哪几块什么颜色/粗糙度/发光（§1 四件事落到表里）
+看不见的面：背面/底面/被遮挡处逐条列「推测」，交付时不装作事实
+```
+
+### 5.2 相机先对齐（比模型先对齐更重要）
+
+对比的前提是同机位：先按分析里的焦段/高度/距离摆好验收相机，
+渲染一张空构图确认主体占画比例与参考一致，再开始建模。
+机位不对时比什么都错——大教堂 33mm 把柱廊拍出画外就是
+机位没对齐先堆细节的代价（后改 24mm）。之后每轮对比
+都用同一机位、同一曝光，改模型不改相机；确需换机位时
+新旧两张都留档。
+
+### 5.3 三轮对比（每轮只改一类）
 
 1. **轮廓轮**：只比剪影与大比例（长宽高、部件位置），改尺寸表；
 2. **结构轮**：比部件数量与细节件（窗几扇、栏杆几根、色带在哪）；
-3. **氛围轮**：比颜色、材质、光影、机位。
-每轮只改一类问题，改完渲染再比。一次全改，永远不知道哪步改对了。
+3. **氛围轮**：比颜色、材质、光影。
+每轮只改一类问题，改完同机位渲染再比。一次全改，
+永远不知道哪步改对了。**最多 3 轮**：3 轮后仍对不上的，
+把偏差写成测量值（「穹顶高了 12%」）交用户决定，
+不要无限微调烧轮次（成本意识见 §0）。
+
+### 5.4 视觉验收清单（交付前逐项打勾）
+
+- [ ] 剪影：缩略图大小能认出主体，轮廓与参考同形
+- [ ] 比例：长宽高与部件占比误差 <10%（粗模门槛，精修更严）
+- [ ] 部件：数量对（窗/柱/栏杆根数）、位置对、无多余无缺失
+- [ ] 色板：主/辅/点缀色与参考同色系，明暗关系一致
+- [ ] 光线：光源方向、色温、阴影软硬与参考一致
+- [ ] 机位：验收图与参考同焦段同高度，主体占画比例一致
+- [ ] 落点：贴地/承接关系对，无浮空、无穿插（§8 QA 顺序）
+- [ ] 推测标注：看不见的面已标注「推测」，偏差写了测量值
 
 ## 6. 常见翻车与修法
 
@@ -175,6 +283,34 @@ QA 缺陷优先级：z-fighting（共面重叠闪烁）→ 浮空/穿插部件 �
 UV 缺失/重叠 → 空材质槽。先分清「有意开放曲面」与「破洞」再修。
 检查范围要说清：查了哪些对象、哪些跳过了，不拿局部检查冒充全覆盖。
 
+## 8.5 observe/act 闭环验证（说 done 之前先看真实状态）
+
+借鉴 NanoSkydive 的桌面代理闭环：**动作方说「做完了」不算数，
+必须重新观察真实状态，对上目标规格才许报 done。**
+落到 blender_* 工具上就是一条纪律：
+
+```
+observe（读真实状态）→ decide（对照简报/目标规格查差什么）
+→ act（白名单内的一个动作）→ 回到 observe 复核 → …
+→ 状态全部对上目标才报 done；步数到上限就停下报告卡在哪
+```
+
+- **observe 读数字不读自述**：位置/尺寸看工具返回，
+  面数与问题看 `blender_mesh_qa`，导出对不对看
+  `verify_roundtrip` 的差异报告，画面对不对看同机位渲染。
+  「我摆好了」不是证据，observe 到的坐标才是。
+- **act 走白名单单入口**：一轮只做一类动作（种/挪/改参数），
+  删除、导出这类不可逆动作不进自动循环，单独确认。
+  步数设上限（如 12 步），超限停下把已执行记录和
+  当前状态报给用户，不闷头重试。
+- **报错立刻停**：动作失败不继续往下堆，把错误和
+  已执行记录一起带回 observe 重新判断（§5 三轮同理）。
+- **每步留日志**：步号、观察到的状态、决定、理由写一份
+  运行日志，复盘时看日志比翻截图快。
+- 原型验证（2026-12-27）：故意把一棵树种偏到 (5.6, 1.8)，
+  循环靠 observe 发现、自动挪回目标 (3, 0)，四棵树全部
+  对位后才报 done——治的正是「agent 说搭好了其实没对位」。
+
 ## 9. LOD 与命名规范（游戏资产）
 
 - LOD 分级：LOD0 全细节 → LOD1 约 50%（去微倒角小件）→
@@ -188,6 +324,60 @@ UV 缺失/重叠 → 空材质槽。先分清「有意开放曲面」与「破�
 - 减面选型：有机/扫描件 collapse；硬表面/CAD/布尔结果 planar
   （`mode=planar`，保护锐边与 UV/材质边界）；规则细分网格先反细分。
 
+### 9.1 导出规范（按引擎，工具能力与手动项分开写）
+
+统一前置：单位米、应用缩放（QA 查未应用缩放）、枢轴底部中心
+（§2.6）、命名无 `.001`。`blender_export preset=…` 已处理
+格式与轴向，`verify_roundtrip=true` 回导核对对象数/三角面/
+尺寸/材质——这四项对上才算导出成功，引擎内效果仍需实机看。
+
+| 引擎 | preset 做的事 | 命名/碰撞约定 | 需手动（工具不做） |
+| --- | --- | --- | --- |
+| Godot | `preset=godot`：GLB、Y-up 已转换（`y_up` 默认开），拖入场景即用 | 碰撞节点名后缀 `-col`（仅碰撞）/`-colonly`；LOD 用 `SM_<资产>_LOD0/1/2` | 碰撞网格在 Godot 里生成或按后缀建节点；材质微调在引擎内 |
+| Unity | `preset=unity`：FBX，轴心=建模原点 | 碰撞体单独网格 `COL_<资产>` 挂 MeshCollider；LODGroup 按 LOD0/1/2 挂载 | 导入后查 Scale Factor（应为 1）与材质贴图路径；LODGroup 组件在 Unity 里加 |
+| Unreal | `preset=unreal`：FBX 且已三角化（`triangulate`） | 碰撞命名 `UCX_<网格>_00/01…` 自动识别；LOD 命名同上 | 导入确认单位（UE 内部 cm，1 单位=1cm，米制模型靠导入缩放换算）；材质节点在 UE 里重连 |
+
+导出参数纪律：`apply_modifiers` 默认开（烘焙修改器）；
+`scale` 默认 1，不要靠导出缩放修建模尺寸错误——回场景改；
+`selected_only` 导出单件时先确认选中集，漏选比多选更常见。
+
+### 9.2 LOD 生成与切换
+
+- 逐级生成：LOD0 原件 → `blender_decimate target_triangles=`
+  按 50%/25%/10% 逐级减（每级从 LOD0 减，不链式减，
+  避免误差累积）；减完每级跑 `blender_mesh_qa` + 渲染看剪影。
+- 切换距离经验值（按资产大小调）：小道具 15/30/60m，
+  建筑 50/120/300m；LOD2 以后可以只剩剪影+色块。
+- 工具边界：减面与命名能做；引擎侧 LODGroup/切换距离
+  配置需手动（见 9.1 表），交付说明里写明。
+
+### 9.3 碰撞体规范
+
+- 碰撞与可见几何分离（§9 原条）：简单凸包/基本体优先，
+  面数控制在可见网格的 5–10% 以内；凹形资产拆多个凸包拼，
+  不要拿高面数渲染网格直接当碰撞。
+- 生成策略：箱体类资产用包围盒级基本体；柱/筒用低段圆柱
+  （8–12 段）；地形/建筑群用简化网格。命名按 9.1 引擎约定
+  （`COL_`/`UCX_…_00`/`-col`），碰撞网格不带材质、不渲染。
+- 工具边界：咱们没有一键生成碰撞代理的工具——用基本体
+  拼装 + `blender_assemble` 对齐是现行做法，复杂凹形
+  碰撞需手动或 `blender_run_python` 脚本，交付时标注。
+
+### 9.4 UV 与 texel density
+
+- 展开方法选型：`blender_uv_unwrap method=smart`
+  （`angle_limit` 默认 66°，岛太碎就调大）；箱体 `cube`、
+  筒体 `cylinder`、球体 `sphere`。覆盖率 0.5–0.85 健康，
+  `island_margin` 默认 0.003 防烘焙渗色。
+- texel density（贴图密度）经验值：同一场景内统一，
+  手游约 256–512 px/m、PC 独立游戏 512–1024 px/m
+  （1m 表面分到多少贴图像素）；大小件密度差超过 2 倍
+  画面就会一糊一锐。纯色材质可不做 UV，但交付说明写明。
+- 顺序纪律不变：减面在前、UV 在后（§4）；LOD 各级
+  UV 可复用 LOD0 的（减面保边界时）或逐级重展，交付时说明。
+- 工具边界：展开与覆盖率回报能做；texel density 自动
+  统一、贴图烘焙、图集打包需手动或外部工具，不吹。
+
 ## 参考与致谢
 
 本 Skill 的结构与检查清单借鉴了以下开源项目（均为 MIT 许可证，
@@ -195,6 +385,12 @@ UV 缺失/重叠 → 空材质槽。先分清「有意开放曲面」与「破�
 
 - [arjun988/blender-skills](https://github.com/arjun988/blender-skills)
   —— asset-optimization 的审计清单、LOD 分级、命名规范；
+  v0.7.2 的路由与简报、参考图分析模板与视觉验收清单、
+  lowpoly/stylized 风格参数表、导出/LOD/碰撞/UV 规范细化
+  亦借鉴其 director 路由层、reference-image-match 与
+  风格包/引擎管线的结构与清单要点，文字重写并落到 blender_* 工具；
+- [TianyuCodings/NanoSkydive](https://github.com/TianyuCodings/NanoSkydive)
+  —— §8.5 observe/act 闭环验证的思路（MIT）；
 - [EL4CTEO/blender-skills](https://github.com/EL4CTEO/blender-skills)
   —— blender-asset-qa 缺陷优先级、game-optimization 面数/材质预算、
   retopology-uv 的减面选型与 texel density 概念；

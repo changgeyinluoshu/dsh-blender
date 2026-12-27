@@ -115,7 +115,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.7.1.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.7.2.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -270,9 +270,13 @@ balustrade/obelisk` 构件拼装（原点底部中心、正面朝 -Y、石材色
 ## 3D 美术 Skill（把经验给 agent）
 
 工具解决「能操作」，Skill 解决「按什么顺序想、什么叫成品」。
-仓库自带 [`skill/SKILL.md`](skill/SKILL.md)：参考图拆解、尺寸表与面数预算、
-大形→细节顺序、精细感清单、成品工序（QA→减面→UV→回导验证）、
-参考图三轮迭代、评审验收、LOD 与命名规范。
+仓库自带 [`skill/SKILL.md`](skill/SKILL.md)：任务路由与 Production Brief
+简报模板（动手前先拆解）、粗模→精修分阶段、参考图分析模板与
+视觉验收清单（相机先对齐、最多三轮对比）、lowpoly/stylized
+风格参数表、尺寸表与面数预算、大形→细节顺序、精细感清单、
+成品工序（QA→减面→UV→回导验证）、observe/act 闭环验证
+（看真实状态才许报完成）、评审验收、导出/LOD/碰撞/UV 规范
+（按 Godot/Unity/Unreal 分引擎，工具做不到的标注需手动）。
 
 装到你的 agent：把 `skill/` 目录复制到该 agent 的 skills 目录
 （如 Claude 类工具的 `~/.claude/skills/blender-3d-artist/`），
@@ -281,8 +285,8 @@ balustrade/obelisk` 构件拼装（原点底部中心、正面朝 -Y、石材色
 一句话即可走完「拼装 → 减面到预算 → UV → 导出回导」。
 
 结构借鉴 arjun988/blender-skills、EL4CTEO/blender-skills、
-majidmanzarpour/blender-game-skills、digitalkeed/blender-agent-skills
-（均为 MIT，致谢见 SKILL.md 末尾）。
+majidmanzarpour/blender-game-skills、digitalkeed/blender-agent-skills、
+TianyuCodings/NanoSkydive（均为 MIT，致谢见 SKILL.md 末尾）。
 
 ## 配置
 

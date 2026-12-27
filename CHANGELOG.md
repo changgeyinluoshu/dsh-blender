@@ -2,6 +2,33 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.7.2
+
+文档补齐版（纯文档，不加工具、不改工具行为）。对照
+arjun988/blender-skills（MIT）做差距核对后，补它成体系的
+四块文档，文字重写并落到 blender_* 工具与配方上：
+
+- **路由与简报**（SKILL.md 新增节）：需求类型→工具/配方组合
+  路由表 + Production Brief 模板（目标/风格/关键尺寸/
+  面数预算/机位/导出引擎/验收标准/假设标注），
+  一句话任务先拆解填简报再动手；
+- **参考图分析模板+视觉验收清单**（补强 §5）：分析模板
+  （构图/主体比例/色板/光线/相机角度/看不见的面标推测）、
+  相机先对齐再建模、截图对比最多 3 轮、8 项验收清单打勾；
+- **lowpoly/stylized 风格参数表**（§3.5）：面数区间、曲面段数、
+  倒角、材质/色板、散布密度、光照氛围，对应 terrain/prop/
+  scatter/atmosphere 的真实参数名（jitter/branches/layers/
+  vary_color/preset 等）；
+- **导出/LOD/碰撞/UV 规范细化**（§9.1–9.4）：Godot/Unity/
+  Unreal 各引擎单位/轴向/命名/碰撞约定表，LOD 逐级生成与
+  切换距离、碰撞代理策略、texel density 经验值；
+  工具做不到的（碰撞代理一键生成、texel 自动统一、烘焙、
+  引擎侧 LODGroup 配置）明确标注需手动；
+- **observe/act 闭环验证**（§8.5，借鉴 NanoSkydive，MIT）：
+  动作后必须重新观察真实状态（QA 数字/面数/位置/回导差异）
+  才许报 done，白名单单入口、步数上限、运行日志；
+- README 中英双语 Skill 描述同步，致谢扩写。
+
 ## 0.7.1
 
 大教堂实测修复（用户本机 WorkBuddy + Blender 5.2.2 建大教堂成功，
