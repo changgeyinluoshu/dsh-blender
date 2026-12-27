@@ -293,8 +293,8 @@ test('材质预设与多视角参数透传到桥', async () => {
 test('工具总数与新工具 schema 完整', () => {
   const { tools } = buildTools({ timeoutMs: 5000 })
   const names = tools.map((tool) => tool.name)
-  assert.equal(names.length, 33)
-  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch', 'blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere', 'blender_mesh_qa', 'blender_decimate', 'blender_uv_unwrap', 'blender_assemble']) {
+  assert.equal(names.length, 34)
+  for (const name of ['blender_create_curve', 'blender_lathe', 'blender_create_text', 'blender_array', 'blender_batch', 'blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere', 'blender_mesh_qa', 'blender_decimate', 'blender_uv_unwrap', 'blender_assemble', 'blender_marker']) {
     assert.ok(names.includes(name), name)
   }
   const batch = tools.find((tool) => tool.name === 'blender_batch')
@@ -368,6 +368,26 @@ test('游戏场景工具与导出预设转发到桥', async () => {
     assert.equal(fake.requests.at(-1).params.exposure, 0.22)
     const atmo = tools.find((t) => t.name === 'blender_atmosphere')
     assert.ok(atmo.parameters.properties.preset.enum.includes('bloom_dusk'))
+    // v0.7 古典建筑：新 kind 枚举 + 参数透传 + 坐标标尺工具
+    for (const kind of ['column', 'colonnade', 'arch', 'dome', 'pediment', 'stairs', 'balustrade', 'facade']) {
+      assert.ok(prop.parameters.properties.kind.enum.includes(kind), kind)
+    }
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'colonnade', count: 9, arc_radius: 18, arc_angle: 80, style: 'corinthian' }, {})
+    assert.equal(fake.requests.at(-1).params.kind, 'colonnade')
+    assert.equal(fake.requests.at(-1).params.arc_radius, 18)
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'dome', radius: 6, ribs: 16, dome_color: '#64857a' }, {})
+    assert.equal(fake.requests.at(-1).params.dome_color, '#64857a')
+    await tools.find((t) => t.name === 'blender_prop').execute(
+      { kind: 'facade', width: 24, floors: 2, bays: 5, window_style: 'arch', glow: true }, {})
+    assert.equal(fake.requests.at(-1).params.bays, 5)
+    await tools.find((t) => t.name === 'blender_marker').execute(
+      { action: 'place', location: [1, 2, 3], radius: 6 }, {})
+    assert.equal(fake.requests.at(-1).cmd, 'game.marker')
+    assert.deepEqual(fake.requests.at(-1).params.location, [1, 2, 3])
+    await tools.find((t) => t.name === 'blender_marker').execute({ action: 'clear' }, {})
+    assert.equal(fake.requests.at(-1).params.action, 'clear')
   } finally {
     await fake.close()
   }

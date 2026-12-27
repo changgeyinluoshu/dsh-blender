@@ -58,8 +58,8 @@ test('MCP initialize / tools/list 暴露全部 blender_* 工具', async () => {
     mcp.notify('notifications/initialized')
     const list = await mcp.request('tools/list')
     const names = list.result.tools.map((tool) => tool.name)
-    assert.equal(names.length, 33)
-    for (const name of ['blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere', 'blender_export']) {
+    assert.equal(names.length, 34)
+    for (const name of ['blender_terrain', 'blender_prop', 'blender_scatter', 'blender_atmosphere', 'blender_export', 'blender_marker']) {
       assert.ok(names.includes(name), name)
     }
     const terrain = list.result.tools.find((tool) => tool.name === 'blender_terrain')

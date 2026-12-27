@@ -31,6 +31,7 @@ COLLECTIONS = {
     "vegetation": "Vegetation",
     "lighting": "Lighting",
     "transit": "Transit",
+    "architecture": "Architecture",
 }
 
 # ------------------------------------------------------------------ 色板
@@ -961,10 +962,685 @@ def _tunnel_arch(name, params, rng, scale):
                               "hint_extra": "拱顶圆心在原点地面：罩住轨道+站台时 location y≈2、radius≥7。"}
 
 
+# ------------------------------------------------------------------ 古典建筑（v0.7）
+# 坐标约定：原点在底部中心，正面朝 -Y（与 house 一致），长轴沿 X。
+# 构件都是风格化低多边形：柱式/穹顶/拱门只抓剪影与比例，不是测绘复刻。
+# 石材走有限色板材质池，color 可覆盖主色；dome 壳体用 dome_color。
+
+STONES = ["#e8dcc4", "#ded0b4", "#f0e6d2", "#d8c8a8", "#e2d4ba"]
+
+
+def _stone_materials(params, rng):
+    stone = _pool_material("StoneArch", STONES, rng, params.get("color"))
+    trim = _material("LP_StoneTrim", str(params.get("trim_color") or "#f6efdd"))
+    return stone, trim
+
+
+def _beam(name, p1, p2, radius, material, collection_key="architecture", vertices=6):
+    """两点间圆柱（穹顶肋、斜撑）：中点定位 + 四元数对齐 Z 轴到方向。"""
+    a, b = Vector(p1), Vector(p2)
+    direction = b - a
+    length = direction.length
+    if length < 1e-6:
+        return None
+    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=length,
+                                        location=tuple((a + b) / 2))
+    obj = bpy.context.view_layer.objects.active
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(direction.normalized())
+    obj.data.materials.append(material)
+    return _finish(_flat(obj), collection_key, name)
+
+
+def _smooth(obj):
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    return obj
+
+
+def _fluted_shaft(name, cx, cy, z0, z1, r_bottom, r_top, material, flutes=16):
+    """凹槽柱身：半径随角度正弦调制的手工网格，上下封口藏在柱础/柱头里。"""
+    segments = flutes * 5
+    verts, faces = [], []
+    for z, radius in ((z0, r_bottom), (z1, r_top)):
+        for i in range(segments):
+            ang = math.tau * i / segments
+            r = radius * (0.965 + 0.035 * math.cos(flutes * ang))
+            verts.append((cx + r * math.cos(ang), cy + r * math.sin(ang), z))
+    for i in range(segments):
+        a, b = i, segments + i
+        faces.append((a, (i + 1) % segments, segments + (i + 1) % segments, b))
+    faces.append(tuple(range(segments - 1, -1, -1)))
+    faces.append(tuple(range(segments, 2 * segments)))
+    return _smooth(_mesh_obj(name, verts, faces, material, "architecture"))
+
+
+def _column_parts(prefix, cx, cy, height, radius, style, stone, trim):
+    """一根柱的部件清单（柱础→柱身→柱头），总高恰为 height，底在 z=0。"""
+    parts = []
+    base_h = min(0.55 * radius + 0.12, height * 0.10)
+    cap_h = min(0.85 * radius + 0.12, height * 0.13)
+    if style == "plain":
+        base_h = cap_h = min(0.3 * radius + 0.06, height * 0.05)
+    # 柱础：方座 + 圆台
+    parts.append(_box(f"{prefix}_plinth", (cx, cy, base_h * 0.28),
+                      (radius * 2.7, radius * 2.7, base_h * 0.56), stone, "architecture"))
+    parts.append(_cylinder(f"{prefix}_base", (cx, cy, base_h * 0.78), radius * 1.32,
+                           base_h * 0.5, trim, "architecture", vertices=20,
+                           radius_top=radius * 1.08))
+    shaft_z0, shaft_z1 = base_h, height - cap_h
+    if style == "plain":
+        parts.append(_smooth(_cylinder(f"{prefix}_shaft", (cx, cy, (shaft_z0 + shaft_z1) / 2),
+                                       radius, shaft_z1 - shaft_z0, stone, "architecture",
+                                       vertices=24, radius_top=radius * 0.88)))
+    else:
+        parts.append(_fluted_shaft(f"{prefix}_shaft", cx, cy, shaft_z0, shaft_z1,
+                                   radius, radius * 0.86, stone))
+    cap_z = shaft_z1
+    if style == "corinthian":
+        # 钟形柱头 + 一圈叶饰小锥 + 顶板
+        parts.append(_cylinder(f"{prefix}_bell", (cx, cy, cap_z + cap_h * 0.42),
+                               radius * 0.88, cap_h * 0.84, trim, "architecture",
+                               vertices=20, radius_top=radius * 1.38))
+        for i in range(8):
+            ang = math.tau * i / 8
+            parts.append(_cone(f"{prefix}_leaf{i}",
+                               (cx + radius * 1.02 * math.cos(ang),
+                                cy + radius * 1.02 * math.sin(ang), cap_z + cap_h * 0.34),
+                               radius * 0.30, cap_h * 0.62, trim, "architecture", vertices=5,
+                               rotation=(0.5 * math.sin(ang), -0.5 * math.cos(ang), 0)))
+    elif style == "ionic":
+        # 涡卷：正面左右两个横置圆盘 + 薄顶板
+        parts.append(_cylinder(f"{prefix}_echinus", (cx, cy, cap_z + cap_h * 0.30),
+                               radius * 0.92, cap_h * 0.6, trim, "architecture",
+                               vertices=20, radius_top=radius * 1.18))
+        for side in (-1, 1):
+            parts.append(_cylinder(f"{prefix}_volute{side}",
+                                   (cx + side * radius * 0.95, cy - radius * 0.72,
+                                    cap_z + cap_h * 0.62),
+                                   radius * 0.42, radius * 0.34, trim, "architecture",
+                                   vertices=14, rotation=(math.pi / 2, 0, 0)))
+    elif style == "doric":
+        parts.append(_cylinder(f"{prefix}_echinus", (cx, cy, cap_z + cap_h * 0.32),
+                               radius * 0.90, cap_h * 0.64, trim, "architecture",
+                               vertices=20, radius_top=radius * 1.30))
+    # 顶板（abacus）：所有柱式都有，plain 更薄
+    parts.append(_box(f"{prefix}_abacus", (cx, cy, height - cap_h * 0.10),
+                      (radius * 2.75, radius * 2.75, cap_h * 0.20), trim, "architecture"))
+    return parts
+
+
+def _column(name, params, rng, scale):
+    height = float(params.get("height") or 6.0) * scale
+    radius = float(params.get("radius") or 0.45) * scale
+    style = str(params.get("style") or "doric").lower()
+    if style not in ("doric", "ionic", "corinthian", "plain"):
+        style = "doric"
+    stone, trim = _stone_materials(params, rng)
+    parts = _column_parts(name, 0, 0, height, radius, style, stone, trim)
+    return parts, "architecture", {"height": round(height, 3), "radius": round(radius, 3),
+                                   "style": style}
+
+
+def _entablature(parts, prefix, cx, cy, z, length, depth, stone, trim, rot_z=0.0):
+    """檐部三层：额枋/中楣/檐口，rot_z 供弧形柱廊逐段转角。"""
+    cos_r, sin_r = math.cos(rot_z), math.sin(rot_z)
+
+    def place(dx, dy):
+        return (cx + dx * cos_r - dy * sin_r, cy + dx * sin_r + dy * cos_r)
+
+    for label, dz, h, extra, mat in (("architrave", 0.16, 0.32, 0.0, stone),
+                                     ("frieze", 0.47, 0.30, 0.08, trim),
+                                     ("cornice", 0.74, 0.24, 0.34, stone)):
+        px, py = place(0, 0)
+        parts.append(_box(f"{prefix}_{label}", (px, py, z + dz),
+                          (length, depth + extra, h), mat, "architecture",
+                          rotation=(0, 0, rot_z)))
+    return z + 0.86
+
+
+def _colonnade(name, params, rng, scale):
+    count = max(2, min(int(params.get("count") or 8), 64))
+    spacing = float(params.get("spacing") or 3.0) * scale
+    height = float(params.get("height") or 6.0) * scale
+    radius = float(params.get("radius") or 0.45) * scale
+    style = str(params.get("style") or "corinthian").lower()
+    if style not in ("doric", "ionic", "corinthian", "plain"):
+        style = "corinthian"
+    arc_radius = float(params.get("arc_radius") or 0.0) * scale
+    stone, trim = _stone_materials(params, rng)
+    parts = []
+    step_h = 0.30 * scale
+    if arc_radius > spacing:
+        # 弧形柱廊（圣彼得广场式）：柱沿圆弧排布，檐部逐段连接柱顶。
+        # 圆心在 +Y 方向 arc_radius 处，柱廊向 -Y 凸出，正面朝圆心外侧。
+        arc_angle = math.radians(float(params.get("arc_angle") or 90.0))
+        positions = []
+        for i in range(count):
+            ang = -arc_angle / 2 + arc_angle * i / (count - 1)
+            x = arc_radius * math.sin(ang)
+            y = arc_radius * (1 - math.cos(ang))
+            positions.append((x, y, ang))
+            col = _column_parts(f"{name}_col{i}", x, y, height, radius, style, stone, trim)
+            for part in col:
+                part.location.z += step_h
+            parts += col
+        for i in range(count - 1):
+            (x1, y1, _), (x2, y2, _) = positions[i], positions[i + 1]
+            # 段长只比弦长多一点：重叠太多相邻段顶面共面会 z-fighting 发黑
+            seg_len = math.hypot(x2 - x1, y2 - y1) * 1.04
+            rot = math.atan2(y2 - y1, x2 - x1)
+            _entablature(parts, f"{name}_ent{i}", (x1 + x2) / 2, (y1 + y2) / 2,
+                         step_h + height, seg_len, radius * 2.4, stone, trim, rot_z=rot)
+            parts.append(_box(f"{name}_step{i}", ((x1 + x2) / 2, (y1 + y2) / 2, step_h / 2),
+                              (seg_len, radius * 4.2, step_h), stone, "architecture",
+                              rotation=(0, 0, rot)))
+        length = arc_radius * arc_angle
+        extra = {"count": count, "arc_radius": round(arc_radius, 3),
+                 "hint_extra": "弧形柱廊圆心在 +Y 方向 arc_radius 处；围广场时把圆心对准广场中心再旋转整体。"}
+    else:
+        length = (count - 1) * spacing
+        for i in range(count):
+            x = -length / 2 + i * spacing
+            col = _column_parts(f"{name}_col{i}", x, 0, height, radius, style, stone, trim)
+            for part in col:
+                part.location.z += step_h
+            parts += col
+        parts.append(_box(f"{name}_stylobate", (0, 0, step_h / 2),
+                          (length + radius * 4.4, radius * 4.4, step_h), stone, "architecture"))
+        _entablature(parts, name, 0, 0, step_h + height, length + radius * 3.4,
+                     radius * 2.4, stone, trim)
+        extra = {"count": count, "length": round(length + radius * 3.4, 3)}
+    extra.update({"height": round(step_h + height + 0.86, 3), "style": style})
+    return parts, "architecture", extra
+
+
+def _earclip(points):
+    """简单多边形耳切三角化（points 为 XZ 平面点列，返回三角形下标）。"""
+    pts = list(points)
+    area = sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+               for i in range(len(pts)))
+    order = list(range(len(pts)))
+    if area < 0:
+        order.reverse()
+
+    def cross(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def inside(p, a, b, c):
+        return cross(a, b, p) > 1e-9 and cross(b, c, p) > 1e-9 and cross(c, a, p) > 1e-9
+
+    triangles, guard = [], 0
+    while len(order) > 3 and guard < 10000:
+        guard += 1
+        clipped = False
+        for i in range(len(order)):
+            ia, ib, ic = order[i - 1], order[i], order[(i + 1) % len(order)]
+            a, b, c = pts[ia], pts[ib], pts[ic]
+            if cross(a, b, c) <= 1e-9:
+                continue
+            if any(inside(pts[j], a, b, c) for j in order if j not in (ia, ib, ic)):
+                continue
+            triangles.append((ia, ib, ic))
+            order.pop(i)
+            clipped = True
+            break
+        if not clipped:
+            break
+    if len(order) == 3:
+        triangles.append(tuple(order))
+    return triangles
+
+
+def _extrude_profile(name, points_xz, depth, material, y_center=0.0):
+    """XZ 平面轮廓沿 Y 挤出（拱门/三角楣）：前后盖面耳切 + 侧壁。"""
+    n = len(points_xz)
+    verts = [(x, y_center - depth / 2, z) for x, z in points_xz]
+    verts += [(x, y_center + depth / 2, z) for x, z in points_xz]
+    faces = []
+    for a, b, c in _earclip(points_xz):
+        faces.append((a, c, b))            # 前盖面朝 -Y
+        faces.append((a + n, b + n, c + n))  # 后盖面朝 +Y
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append((i, j, j + n, i + n))
+    return _mesh_obj(name, verts, faces, material, "architecture")
+
+
+def _arch(name, params, rng, scale):
+    width = float(params.get("width") or 7.0) * scale
+    height = float(params.get("height") or 8.0) * scale
+    depth = float(params.get("depth") or 1.4) * scale
+    opening_w = float(params.get("opening_width") or width * 0.46)
+    opening_w = min(opening_w * (scale if params.get("opening_width") else 1.0), width * 0.8)
+    spring = float(params.get("spring_height") or height * 0.52)
+    spring = min(spring * (scale if params.get("spring_height") else 1.0),
+                 height - opening_w / 2 - 0.4 * scale)
+    stone, trim = _stone_materials(params, rng)
+    ow, hw = opening_w / 2, width / 2
+    profile = [(-hw, 0), (-ow, 0), (-ow, spring)]
+    segments = 14
+    for i in range(1, segments):
+        ang = math.pi - math.pi * i / segments
+        profile.append((ow * math.cos(ang), spring + ow * math.sin(ang)))
+    profile += [(ow, spring), (ow, 0), (hw, 0), (hw, height), (-hw, height)]
+    parts = [_extrude_profile(f"{name}_body", profile, depth, stone)]
+    # 拱券面砖带：沿拱弧一圈小盒（voussoir），正面凸出
+    for i in range(segments + 1):
+        ang = math.pi - math.pi * i / segments
+        r = ow + 0.22 * scale
+        parts.append(_box(f"{name}_voussoir{i}",
+                          (r * math.cos(ang), -depth / 2 - 0.05 * scale,
+                           spring + r * math.sin(ang)),
+                          (0.34 * scale, 0.12 * scale, 0.5 * scale),
+                          trim if i % 2 else stone, "architecture",
+                          rotation=(0, ang - math.pi / 2, 0)))
+    # 拱心石 + 两侧壁柱 + 柱础 + 顶部檐口/阁楼层
+    parts.append(_box(f"{name}_keystone", (0, -depth / 2 - 0.10 * scale, spring + ow + 0.28 * scale),
+                      (0.5 * scale, 0.22 * scale, 0.95 * scale), trim, "architecture"))
+    for side in (-1, 1):
+        px = side * (ow + (hw - ow) / 2)
+        parts.append(_box(f"{name}_pilaster{side}", (px, -depth / 2 - 0.06 * scale, spring * 0.52),
+                          (0.55 * scale, 0.14 * scale, spring * 1.04), trim, "architecture"))
+        parts.append(_box(f"{name}_plinth{side}", (px, 0, 0.22 * scale),
+                          ((hw - ow) * 0.92, depth + 0.3 * scale, 0.44 * scale),
+                          stone, "architecture"))
+    parts.append(_box(f"{name}_cornice", (0, 0, height + 0.16 * scale),
+                      (width + 0.5 * scale, depth + 0.44 * scale, 0.32 * scale),
+                      trim, "architecture"))
+    parts.append(_box(f"{name}_attic", (0, 0, height + 0.62 * scale),
+                      (width * 0.82, depth * 0.86, 0.62 * scale), stone, "architecture"))
+    return parts, "architecture", {"width": round(width, 3), "height": round(height + 0.93 * scale, 3),
+                                   "opening_width": round(opening_w, 3),
+                                   "opening_height": round(spring + ow, 3)}
+
+
+def _dome(name, params, rng, scale):
+    radius = float(params.get("radius") or 6.0) * scale
+    drum_h = float(params.get("drum_height") or radius * 0.52)
+    if params.get("drum_height"):
+        drum_h *= scale
+    dome_h = float(params.get("dome_height") or radius * 1.18)
+    if params.get("dome_height"):
+        dome_h *= scale
+    ribs = max(0, min(int(params.get("ribs") if params.get("ribs") is not None else 16), 32))
+    stone, trim = _stone_materials(params, rng)
+    shell_mat = _material(f"LP_Dome_{str(params.get('dome_color') or '#64857a').lstrip('#')}",
+                          str(params.get("dome_color") or "#64857a"), roughness=0.55)
+    parts = []
+    # 鼓座 + 上下檐环 + 一圈拱窗与壁柱
+    parts.append(_smooth(_cylinder(f"{name}_drum", (0, 0, drum_h / 2), radius, drum_h,
+                                   stone, "architecture", vertices=32)))
+    for label, z in (("drum_base", 0.16 * scale), ("drum_cornice", drum_h - 0.05 * scale)):
+        parts.append(_cylinder(f"{name}_{label}", (0, 0, z), radius * 1.07, 0.34 * scale,
+                               trim, "architecture", vertices=32))
+    win_mat = (_emissive_material("#ffd9a0", 1.6, prefix="ArchGlow") if params.get("glow")
+               else _material("LP_ArchGlass", "#33475e", roughness=0.25))
+    bays = 12
+    for i in range(bays):
+        ang = math.tau * i / bays
+        wx, wy = radius * 0.995 * math.cos(ang), radius * 0.995 * math.sin(ang)
+        parts.append(_box(f"{name}_drumwin{i}", (wx, wy, drum_h * 0.52),
+                          (radius * 0.20, 0.14 * scale, drum_h * 0.52), win_mat,
+                          "architecture", rotation=(0, 0, ang + math.pi / 2)))
+        pang = ang + math.pi / bays
+        parts.append(_box(f"{name}_drumpil{i}",
+                          (radius * 1.01 * math.cos(pang), radius * 1.01 * math.sin(pang),
+                           drum_h / 2),
+                          (radius * 0.13, 0.18 * scale, drum_h * 0.92), trim,
+                          "architecture", rotation=(0, 0, pang + math.pi / 2)))
+    # 穹顶壳：椭圆偏尖剖面回转（圣彼得式双层壳剪影）
+    rings, segments = 12, 36
+    profile = []
+    for i in range(rings + 1):
+        t = i / rings
+        profile.append((radius * 1.02 * (math.cos(t * math.pi / 2) ** 0.78),
+                        drum_h + dome_h * (math.sin(t * math.pi / 2) ** 1.12)))
+    verts, faces = [], []
+    for r, z in profile:
+        for i in range(segments):
+            ang = math.tau * i / segments
+            verts.append((r * math.cos(ang), r * math.sin(ang), z))
+    for ring in range(rings):
+        for i in range(segments):
+            a = ring * segments + i
+            b = ring * segments + (i + 1) % segments
+            faces.append((a, b, b + segments, a + segments))
+    parts.append(_smooth(_mesh_obj(f"{name}_shell", verts, faces, shell_mat, "architecture")))
+    # 肋：沿剖面逐段圆柱，贴在壳外
+    if ribs:
+        rib_profile = profile[::2]
+        for k in range(ribs):
+            ang = math.tau * k / ribs
+            pts = [((r + 0.05 * scale) * math.cos(ang), (r + 0.05 * scale) * math.sin(ang), z)
+                   for r, z in rib_profile]
+            for i in range(len(pts) - 1):
+                beam = _beam(f"{name}_rib{k}_{i}", pts[i], pts[i + 1],
+                             max(0.07 * scale, radius * 0.018), trim)
+                if beam is not None:
+                    parts.append(beam)
+    top_z = drum_h + dome_h
+    if params.get("lantern", True) is not False:
+        lr = radius * 0.20
+        parts.append(_cylinder(f"{name}_lantern_base", (0, 0, top_z + 0.10 * scale),
+                               lr * 1.25, 0.24 * scale, trim, "architecture", vertices=20))
+        for i in range(8):
+            ang = math.tau * i / 8
+            parts.append(_cylinder(f"{name}_lantern_col{i}",
+                                   (lr * math.cos(ang), lr * math.sin(ang),
+                                    top_z + lr * 0.95),
+                                   lr * 0.13, lr * 1.55, stone, "architecture", vertices=8))
+        parts.append(_cylinder(f"{name}_lantern_ring", (0, 0, top_z + lr * 1.82),
+                               lr * 1.22, 0.20 * scale, trim, "architecture", vertices=20))
+        parts.append(_cone(f"{name}_spire", (0, 0, top_z + lr * 2.75), lr * 1.05,
+                           lr * 1.9, shell_mat, "architecture", vertices=20))
+        ball_z = top_z + lr * 3.85
+        parts.append(_ico(f"{name}_ball", (0, 0, ball_z), lr * 0.34,
+                          _material("LP_Brass", "#c9a227"), "architecture"))
+        top_z = ball_z + lr * 0.34
+        if params.get("cross", True) is not False:
+            gold = _material("LP_Brass", "#c9a227")
+            parts.append(_box(f"{name}_cross_v", (0, 0, top_z + lr * 0.55),
+                              (0.07 * scale, 0.07 * scale, lr * 1.25), gold, "architecture"))
+            parts.append(_box(f"{name}_cross_h", (0, 0, top_z + lr * 0.78),
+                              (lr * 0.85, 0.07 * scale, 0.07 * scale), gold, "architecture"))
+            top_z += lr * 1.18
+    return parts, "architecture", {"radius": round(radius, 3),
+                                   "total_height": round(top_z, 3),
+                                   "hint_extra": "原点在鼓座底部中心：架到中殿屋顶时 location z = 屋顶高，鼓座会坐在屋面上。"}
+
+
+def _pediment(name, params, rng, scale):
+    width = float(params.get("width") or 12.0) * scale
+    height = float(params.get("height") or width * 0.19)
+    if params.get("height"):
+        height *= scale
+    depth = float(params.get("depth") or 1.0) * scale
+    stone, trim = _stone_materials(params, rng)
+    hw = width / 2
+    parts = [_extrude_profile(f"{name}_tympanum",
+                              [(-hw, 0), (hw, 0), (0, height)], depth * 0.72, stone,
+                              y_center=depth * 0.10)]
+    parts.append(_box(f"{name}_base", (0, 0, 0.14 * scale),
+                      (width + 0.5 * scale, depth + 0.36 * scale, 0.30 * scale),
+                      trim, "architecture"))
+    slope_len = math.hypot(hw, height) + 0.35 * scale
+    ang = math.atan2(height, hw)
+    for side in (-1, 1):
+        parts.append(_box(f"{name}_rake{side}",
+                          (side * hw / 2, -depth * 0.06, height / 2 + 0.16 * scale),
+                          (slope_len, depth + 0.30 * scale, 0.26 * scale), trim,
+                          "architecture", rotation=(0, side * ang, 0)))
+        parts.append(_cone(f"{name}_acroterion{side}",
+                           (side * (hw - 0.1 * scale), 0, 0.55 * scale),
+                           0.22 * scale, 0.7 * scale, trim, "architecture", vertices=6))
+    parts.append(_cone(f"{name}_acroterion_top", (0, 0, height + 0.42 * scale),
+                       0.26 * scale, 0.85 * scale, trim, "architecture", vertices=6))
+    if params.get("medallion", True) is not False:
+        parts.append(_cylinder(f"{name}_medallion", (0, -depth * 0.30, height * 0.34),
+                               min(height * 0.30, 0.8 * scale), 0.12 * scale, trim,
+                               "architecture", vertices=20, rotation=(math.pi / 2, 0, 0)))
+    return parts, "architecture", {"width": round(width, 3),
+                                   "height": round(height + 0.85 * scale, 3)}
+
+
+def _stairs(name, params, rng, scale):
+    steps = max(1, min(int(params.get("steps") or 6), 60))
+    width = float(params.get("width") or 10.0) * scale
+    if params.get("height"):
+        rise = float(params["height"]) * scale / steps
+    else:
+        rise = float(params.get("step_height") or 0.18) * scale
+    if params.get("depth"):
+        tread = float(params["depth"]) * scale / steps
+    else:
+        tread = float(params.get("step_depth") or 0.45) * scale
+    stone, trim = _stone_materials(params, rng)
+    total_depth = tread * steps
+    parts = []
+    for i in range(steps):
+        front_y = -total_depth / 2 + i * tread
+        box_depth = total_depth - i * tread
+        parts.append(_box(f"{name}_step{i}", (0, front_y + box_depth / 2, rise * (i + 1) / 2),
+                          (width, box_depth, rise * (i + 1)),
+                          trim if i == steps - 1 else stone, "architecture"))
+    if params.get("side_walls"):
+        for side in (-1, 1):
+            parts.append(_box(f"{name}_cheek{side}",
+                              (side * (width / 2 + 0.22 * scale), 0,
+                               rise * steps / 2 + 0.25 * scale),
+                              (0.44 * scale, total_depth, rise * steps + 0.5 * scale),
+                              stone, "architecture"))
+    return parts, "architecture", {"steps": steps, "total_height": round(rise * steps, 3),
+                                   "total_depth": round(total_depth, 3),
+                                   "hint_extra": "正面（低端）朝 -Y，高端在 +Y：贴建筑正门时高端靠墙，location z=地面。"}
+
+
+def _balustrade(name, params, rng, scale):
+    length = float(params.get("length") or 10.0) * scale
+    height = float(params.get("height") or 1.0) * scale
+    stone, trim = _stone_materials(params, rng)
+    parts = [
+        _box(f"{name}_bottom_rail", (0, 0, height * 0.10), (length, 0.30 * scale, height * 0.20),
+             stone, "architecture"),
+        _box(f"{name}_top_rail", (0, 0, height * 0.93), (length, 0.38 * scale, height * 0.15),
+             trim, "architecture"),
+    ]
+    count = max(2, int(length / (0.45 * scale)))
+    for i in range(count):
+        x = -length / 2 + length * (i + 0.5) / count
+        parts.append(_cylinder(f"{name}_baluster{i}", (x, 0, height * 0.52),
+                               0.075 * scale, height * 0.68, stone, "architecture",
+                               vertices=8, radius_top=0.05 * scale))
+        parts.append(_ico(f"{name}_bulb{i}", (x, 0, height * 0.42), 0.10 * scale,
+                          stone, "architecture", scale=(1, 1, 1.35)))
+    for side in (-1, 1):
+        px = side * (length / 2 - 0.16 * scale)
+        parts.append(_box(f"{name}_post{side}", (px, 0, height * 0.55),
+                          (0.34 * scale, 0.34 * scale, height * 1.1), stone, "architecture"))
+        parts.append(_ico(f"{name}_finial{side}", (px, 0, height * 1.22), 0.17 * scale,
+                          trim, "architecture"))
+    return parts, "architecture", {"length": round(length, 3), "balusters": count}
+
+
+def _facade(name, params, rng, scale):
+    width = float(params.get("width") or 24.0) * scale
+    height = float(params.get("height") or 14.0) * scale
+    depth = float(params.get("depth") or 1.2) * scale
+    floors = max(1, min(int(params.get("floors") or 2), 8))
+    bays = max(1, min(int(params.get("bays") or 5), 15))
+    window_style = str(params.get("window_style") or "arch").lower()
+    stone, trim = _stone_materials(params, rng)
+    glass = (_emissive_material("#ffd9a0", 1.8, prefix="ArchGlow") if params.get("glow")
+             else _material("LP_ArchGlass", str(params.get("window_color") or "#33475e"),
+                            roughness=0.25))
+    front_y = -depth / 2
+    parts = [
+        _box(f"{name}_wall", (0, 0, height / 2), (width, depth, height), stone, "architecture"),
+        _box(f"{name}_plinth", (0, -0.08 * scale, 0.35 * scale),
+             (width + 0.4 * scale, depth + 0.5 * scale, 0.7 * scale), trim, "architecture"),
+        _box(f"{name}_cornice", (0, -0.12 * scale, height + 0.22 * scale),
+             (width + 0.7 * scale, depth + 0.8 * scale, 0.45 * scale), trim, "architecture"),
+        _box(f"{name}_parapet", (0, 0.1 * scale, height + 0.72 * scale),
+             (width * 0.98, depth * 0.7, 0.55 * scale), stone, "architecture"),
+    ]
+    floor_h = height / floors
+    for f in range(1, floors):
+        parts.append(_box(f"{name}_string{f}", (0, front_y - 0.05 * scale, floor_h * f),
+                          (width + 0.2 * scale, 0.16 * scale, 0.28 * scale), trim,
+                          "architecture"))
+    bay_w = width / bays
+    for b in range(bays + 1):  # 开间之间的壁柱
+        x = -width / 2 + b * bay_w
+        parts.append(_box(f"{name}_pilaster{b}", (x, front_y - 0.07 * scale, height / 2),
+                          (min(0.7 * scale, bay_w * 0.22), 0.18 * scale, height * 0.96),
+                          trim, "architecture"))
+        parts.append(_box(f"{name}_pilcap{b}", (x, front_y - 0.09 * scale, height - 0.35 * scale),
+                          (min(0.95 * scale, bay_w * 0.3), 0.24 * scale, 0.4 * scale),
+                          trim, "architecture"))
+    win_w = min(bay_w * 0.42, 1.9 * scale)
+    for f in range(floors):
+        win_h = min(floor_h * 0.58, 3.4 * scale)
+        cz = floor_h * f + floor_h * 0.54
+        for b in range(bays):
+            x = -width / 2 + bay_w * (b + 0.5)
+            if f == 0 and b == bays // 2 and params.get("door", True) is not False:
+                continue  # 中央大门占位
+            parts.append(_box(f"{name}_winframe{f}_{b}", (x, front_y - 0.05 * scale, cz),
+                              (win_w + 0.34 * scale, 0.14 * scale, win_h + 0.3 * scale),
+                              trim, "architecture"))
+            parts.append(_box(f"{name}_win{f}_{b}", (x, front_y - 0.10 * scale, cz),
+                              (win_w, 0.12 * scale, win_h), glass, "architecture"))
+            if window_style == "arch":
+                parts.append(_cylinder(f"{name}_winarch{f}_{b}",
+                                       (x, front_y - 0.10 * scale, cz + win_h / 2),
+                                       win_w / 2, 0.12 * scale, glass, "architecture",
+                                       vertices=16, rotation=(math.pi / 2, 0, 0)))
+                parts.append(_box(f"{name}_winmull{f}_{b}", (x, front_y - 0.17 * scale, cz),
+                                  (0.07 * scale, 0.06 * scale, win_h), trim, "architecture"))
+            parts.append(_box(f"{name}_sill{f}_{b}", (x, front_y - 0.14 * scale, cz - win_h / 2 - 0.22 * scale),
+                              (win_w + 0.5 * scale, 0.3 * scale, 0.16 * scale), trim,
+                              "architecture"))
+    if params.get("door", True) is not False:
+        door_w, door_h = min(bay_w * 0.55, 3.2 * scale), min(floor_h * 0.82, 5.2 * scale)
+        door_mat = _material("LP_ArchDoor", str(params.get("door_color") or "#4a3220"))
+        parts.append(_box(f"{name}_doorframe", (0, front_y - 0.06 * scale, door_h / 2),
+                          (door_w + 0.6 * scale, 0.18 * scale, door_h + 0.4 * scale),
+                          trim, "architecture"))
+        parts.append(_box(f"{name}_door", (0, front_y - 0.13 * scale, door_h / 2),
+                          (door_w, 0.14 * scale, door_h), door_mat, "architecture"))
+        parts.append(_cylinder(f"{name}_doorarch", (0, front_y - 0.13 * scale, door_h),
+                               door_w / 2, 0.14 * scale, door_mat, "architecture",
+                               vertices=18, rotation=(math.pi / 2, 0, 0)))
+        parts.append(_box(f"{name}_door_split", (0, front_y - 0.22 * scale, door_h / 2),
+                          (0.08 * scale, 0.06 * scale, door_h), trim, "architecture"))
+    return parts, "architecture", {"width": round(width, 3), "height": round(height + 1.0 * scale, 3),
+                                   "floors": floors, "bays": bays,
+                                   "hint_extra": "正面朝 -Y，窗/门在 -Y 面；背后是实墙，贴中殿或单独作背景墙都行。"}
+
+
+ARCH_BUILDERS = {
+    "column": _column,
+    "colonnade": _colonnade,
+    "arch": _arch,
+    "dome": _dome,
+    "pediment": _pediment,
+    "stairs": _stairs,
+    "balustrade": _balustrade,
+    "facade": _facade,
+}
+
+
+# ------------------------------------------------------------------ 坐标标尺/标记（v0.7）
+# 视频作者技巧：说不清改哪里时先放坐标标尺，把点选位置坐标给 AI。
+# 标记 = 发光小球 + XYZ 三色轴 + 坐标文字 + 1m 刻度；同时回报半径内
+# 物体（到包围盒最近距离），AI 据此精准修局部。action=clear 一键清掉。
+
+MARKER_PREFIX = "DSH_Marker"
+
+
+def _marker_objects():
+    return [obj for obj in bpy.context.scene.objects
+            if obj.get("dsh_marker") or obj.name.startswith(MARKER_PREFIX)]
+
+
+@registry.command("game.marker")
+def game_marker(server, params):
+    """坐标标尺/定位标记：place 放标记并回报附近物体，clear 清除，list 列标记。"""
+    action = str(params.get("action") or "place").lower()
+    if action == "clear":
+        markers = _marker_objects()
+        for obj in markers:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        return {"action": "clear", "removed": len(markers),
+                "hint": "标记已清除，场景恢复干净后再渲染/导出。"}
+    if action == "list":
+        return {"action": "list",
+                "markers": [{"name": obj.name,
+                             "location": [round(v, 3) for v in obj.location]}
+                            for obj in _marker_objects() if obj.name == MARKER_PREFIX
+                            or obj.get("dsh_marker_root")]}
+    if action != "place":
+        raise protocol.CommandError(f"未知 marker action：{action}", code="BAD_REQUEST",
+                                    hint="可用：place / clear / list")
+    loc = helpers.as_vector(params.get("location"))
+    radius = float(params.get("radius") or 5.0)
+    label = str(params.get("label") or f"({loc[0]:.2f}, {loc[1]:.2f}, {loc[2]:.2f})")
+    # 同名旧标记先清掉，避免叠一堆
+    for obj in _marker_objects():
+        bpy.data.objects.remove(obj, do_unlink=True)
+    collection = helpers.ensure_collection("Markers")
+    parts = []
+    ball = _ico(MARKER_PREFIX, tuple(loc), 0.18,
+                _emissive_material("#ff3b30", 3.0, prefix="Marker"), "prop")
+    helpers.move_to_collection(ball, collection)
+    ball["dsh_marker"] = True
+    ball["dsh_marker_root"] = True
+    parts.append(ball)
+    axis_len = min(max(radius, 1.0), 3.0)
+    for axis, direction, hex_color in (("X", (1, 0, 0), "#ff3b30"),
+                                       ("Y", (0, 1, 0), "#34c759"),
+                                       ("Z", (0, 0, 1), "#0a84ff")):
+        end = tuple(loc[i] + direction[i] * axis_len for i in range(3))
+        beam = _beam(f"{MARKER_PREFIX}_axis{axis}", tuple(loc), end, 0.035,
+                     _emissive_material(hex_color, 2.2, prefix="Marker"))
+        if beam is not None:
+            helpers.move_to_collection(beam, collection)
+            beam["dsh_marker"] = True
+            parts.append(beam)
+        # 1m 刻度小方块（标尺感）
+        tick_mat = _emissive_material(hex_color, 1.6, prefix="Marker")
+        for step in range(1, int(axis_len) + 1):
+            pos = tuple(loc[i] + direction[i] * step for i in range(3))
+            tick = _box(f"{MARKER_PREFIX}_tick{axis}{step}", pos, (0.16, 0.16, 0.16),
+                        tick_mat, "prop")
+            helpers.move_to_collection(tick, collection)
+            tick["dsh_marker"] = True
+            parts.append(tick)
+    text = _text_part(f"{MARKER_PREFIX}_label", label,
+                      (loc[0], loc[1], loc[2] + axis_len * 0.45 + 0.5), 0.55,
+                      _emissive_material("#ffffff", 2.0, prefix="Marker"),
+                      collection_key="prop")
+    helpers.move_to_collection(text, collection)
+    text["dsh_marker"] = True
+    parts.append(text)
+
+    nearby = []
+    point = Vector(loc)
+    for obj in bpy.context.scene.objects:
+        if obj.get("dsh_marker") or obj.name.startswith(MARKER_PREFIX):
+            continue
+        corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box] \
+            if getattr(obj, "bound_box", None) else [Vector(obj.location)]
+        lo = Vector((min(c.x for c in corners), min(c.y for c in corners),
+                     min(c.z for c in corners)))
+        hi = Vector((max(c.x for c in corners), max(c.y for c in corners),
+                     max(c.z for c in corners)))
+        closest = Vector((min(max(point.x, lo.x), hi.x),
+                          min(max(point.y, lo.y), hi.y),
+                          min(max(point.z, lo.z), hi.z)))
+        distance = (point - closest).length
+        if distance <= radius:
+            nearby.append({
+                "name": obj.name, "type": obj.type,
+                "distance": round(distance, 3),
+                "location": [round(v, 3) for v in obj.location],
+                "dimensions": [round(v, 3) for v in obj.dimensions],
+                "collection": obj.users_collection[0].name if obj.users_collection else None,
+            })
+    nearby.sort(key=lambda item: item["distance"])
+    return {"action": "place", "marker": MARKER_PREFIX,
+            "location": [round(v, 3) for v in loc], "label": label,
+            "radius": radius, "nearby": nearby[:20], "nearby_total": len(nearby),
+            "hint": "distance 是标记点到物体包围盒的最近距离（0=点在盒内）；"
+                    "修完局部用 action=clear 清标记再渲染。地形等大物体包围盒会罩住标记点，属正常。"}
+
+
 @registry.command("game.prop")
 def game_prop(server, params):
     """低多边形游戏资产：tree/rock/house/lamp/fence/road/grass/flower +
-    花海地铁 station_platform/train/track/neon_sign/tunnel_arch。
+    花海地铁 station_platform/train/track/neon_sign/tunnel_arch，
+    古典建筑 column/colonnade/arch/dome/pediment/stairs/balustrade/facade（v0.7）。
 
     通用 location/rotation_z/scale/seed/name；seed 决定配色与形态扰动，
     每栋房子/每棵树换个 seed 就不一样。details=false 可关房子细节件。
@@ -1140,11 +1816,14 @@ def game_prop(server, params):
         parts, collection, extra = _neon_sign(name, params, rng, scale)
     elif kind == "tunnel_arch":
         parts, collection, extra = _tunnel_arch(name, params, rng, scale)
+    elif kind in ARCH_BUILDERS:
+        parts, collection, extra = ARCH_BUILDERS[kind](name, params, rng, scale)
     else:
         raise protocol.CommandError(
             f"未知 prop kind：{kind}", code="BAD_REQUEST",
             hint="可用：tree / rock / house / lamp / fence / road / grass / flower / "
-                 "station_platform / train / track / neon_sign / tunnel_arch",
+                 "station_platform / train / track / neon_sign / tunnel_arch / "
+                 "column / colonnade / arch / dome / pediment / stairs / balustrade / facade",
         )
 
     obj = _join(parts, name, collection) if len(parts) > 1 else _reset_origin(parts[0])
