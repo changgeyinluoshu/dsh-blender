@@ -494,12 +494,12 @@ def _leaf_material(variant, tier, rng, explicit=None):
     return _material(f"LP_Leaves{tier.capitalize()}{variant.capitalize()}_{color.lstrip('#')}", color)
 
 
-def _branch(name, start, end, radius_base, radius_tip, material):
+def _branch(name, start, end, radius_base, radius_tip, material, vertices=6):
     """两点间收分枝干（锥台定向），进树冠的分枝/根部外张都用它。"""
     start, end = Vector(start), Vector(end)
     direction = end - start
     length = max(0.01, direction.length)
-    bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=radius_base, radius2=radius_tip,
+    bpy.ops.mesh.primitive_cone_add(vertices=vertices, radius1=radius_base, radius2=radius_tip,
                                     depth=length, location=tuple((start + end) / 2))
     obj = bpy.context.view_layer.objects.active
     obj.rotation_mode = "QUATERNION"
@@ -569,15 +569,290 @@ def _pine_skirt(name, center, radius, depth, material, rng, jitter):
     return _mesh_obj(name, verts, faces, material, "vegetation")
 
 
+# 柳色三档（对照真实垂柳照片）：银绿/灰绿低饱和，受光面发白，
+# 不是亮黄绿。dark 灰绿垫底、mid 银绿主体、light 近白嫩梢。
+WILLOW_TIERS = {
+    "dark": ["#3d5c43", "#456550", "#38543e"],
+    "mid": ["#5f8a63", "#6b986e", "#57825e", "#749f72"],
+    "light": ["#93b184", "#a4bf94", "#8aa87e", "#b0c69e"],
+}
+
+
+def _willow_material(variant, tier, rng, explicit=None):
+    """柳丝材质：green/spring 走柳色三档，其余 variant 走通用叶色池。"""
+    if explicit or variant not in ("green", "spring"):
+        return _leaf_material(variant, tier, rng, explicit)
+    color = rng.choice(WILLOW_TIERS[tier])
+    return _material(f"LP_Leaves{tier.capitalize()}Willow_{color.lstrip('#')}", color)
+
+
+def _strand_mesh(name, strands, material, sway_dir=None):
+    """一档柳丝合并成一个网格：每条是 5 点 4 段的收分长条面片，
+    成百条也只是一个对象、几百面，散布 linked 共享不爆炸。
+    sway_dir 给定时加 Sway 形态键：柳丝下段沿风向摆动，
+    join 后形态键保留，game_prop 负责打摆动关键帧。"""
+    verts, faces, sway_offsets = [], [], []
+    for points, widths, side in strands:
+        base = len(verts)
+        for step, (point, width) in enumerate(zip(points, widths)):
+            offset = side * (width / 2)
+            verts.append(tuple(point - offset))
+            verts.append(tuple(point + offset))
+            t = step / max(1, len(points) - 1)
+            sway_offsets.extend([sway_dir * (t ** 2)] * 2 if sway_dir else [None] * 2)
+        for i in range(len(points) - 1):
+            a = base + i * 2
+            faces.append((a, a + 1, a + 3, a + 2))
+    obj = _mesh_obj(name, verts, faces, material, "vegetation")
+    for poly in obj.data.polygons:  # 柳丝是柔条，平滑着色去纸片感
+        poly.use_smooth = True
+    if sway_dir:
+        obj.shape_key_add(name="Basis")
+        sway = obj.shape_key_add(name="Sway")
+        sway.slider_min = -1.0
+        for vert, delta in zip(sway.data, sway_offsets):
+            if delta:
+                vert.co += delta
+    return obj
+
+
+def _willow(name, params, rng, scale):
+    """柳树（v0.8，对照真实垂柳照片修形）：短粗倾斜主干探向
+    -Y、低分叉粗主枝先向上拱起再外抛（喷泉/圆顶冠形，冠顶
+    圆润隆起不是平伞盖），柳丝分层成簇从枝端成束下垂——
+    外层长帘近乎垂到地面、内层短簇错落成多层瀑布，束间
+    留缝透光；银绿/灰绿低饱和三档。默认即池边大柳量级：
+    高约 7-8m、冠幅约 9-10m。参数 branches 主枝数（默认 6，
+    3-10）、strand_count 柳丝条数（默认 900）、strand_length
+    柳丝长（默认 crown_radius*1.45）、lean 倾斜 0-1（默认
+    0.5，朝 -Y 探，负值反向）；trunk_height 默认 3.2（短干）、
+    crown_radius 默认 3.5。单棵默认约 4600 面，散布 linked
+    共享网格。wind 风力 0-1（默认 0.45，柳丝静态朝下风向
+    弯曲飘移）、wind_angle 风向角（默认 25 度，0=+X）、
+    sway=true 给柳丝加 Sway 形态键并打 120 帧摆动关键帧。"""
+    variant = str(params.get("variant") or "green").lower()
+    if variant not in LEAF_TIERS:
+        variant = "green"
+    jitter = max(0.0, min(float(params.get("jitter")
+                                if params.get("jitter") is not None else 0.65), 1.0))
+    main_count = max(3, min(int(params.get("branches")
+                                if params.get("branches") is not None else 6), 10))
+    strand_count = max(0, min(int(params.get("strand_count")
+                                  if params.get("strand_count") is not None else 900), 1200))
+    trunk_h = float(params.get("trunk_height") or 3.2) * scale * rng.uniform(0.92, 1.08)
+    crown_r = float(params.get("crown_radius") or 3.5) * scale
+    strand_len = float(params.get("strand_length") or crown_r / scale * 1.45) * scale
+    lean = max(-1.0, min(float(params.get("lean")
+                               if params.get("lean") is not None else 0.5), 1.0))
+    wind = max(0.0, min(float(params.get("wind")
+                              if params.get("wind") is not None else 0.45), 1.0))
+    wind_ang = math.radians(float(params.get("wind_angle")
+                                  if params.get("wind_angle") is not None else 25))
+    wind_dir = Vector((math.cos(wind_ang), math.sin(wind_ang), 0))
+    sway = bool(params.get("sway"))
+    f = crown_r / 2.0  # 枝干粗细随树冠缩放
+    trunk_mat = _pool_material("Trunk", TRUNKS, rng, params.get("trunk_color"))
+    branch_mat = _pool_material("Trunk", TRUNKS, rng, _shade_hex(params["trunk_color"], 1.25)
+                                if params.get("trunk_color") else None)
+    explicit = params.get("color")
+    parts = []
+
+    # 主干：三段弯曲，lean 朝 -Y 探出（池边柳探向水面），根部外张
+    top = Vector((rng.uniform(-0.3, 0.3) * scale * (0.4 + jitter),
+                  -lean * crown_r * 0.72, trunk_h + 0.3 * scale))
+    # 主干明显弯曲：中段先反向弓出、上段再探向水面，不是直杆
+    trunk_pts = [Vector((0, 0, -0.08 * scale)),
+                 top * 0.15 + Vector((rng.uniform(-0.3, 0.3) * scale,
+                                      lean * crown_r * 0.16, trunk_h * 0.12)),
+                 top * 0.55 + Vector((rng.uniform(-0.25, 0.25) * scale,
+                                      lean * crown_r * 0.05, trunk_h * 0.06)),
+                 top]
+    trunk_radii = [0.36, 0.28, 0.20, 0.12]  # 短粗干，参考图主干明显粗壮
+    for i in range(3):
+        parts.append(_branch(f"{name}_trunk{i}", tuple(trunk_pts[i]),
+                             tuple(trunk_pts[i + 1]),
+                             trunk_radii[i] * f, trunk_radii[i + 1] * f, trunk_mat))
+    for i in range(rng.randint(5, 6)):
+        ang = i / 6 * math.tau + rng.uniform(-0.3, 0.3)
+        reach = rng.uniform(0.65, 0.95) * scale
+        parts.append(_branch(f"{name}_root{i}", (0, 0, 0.18 * scale),
+                             (reach * math.cos(ang), reach * math.sin(ang), -0.04 * scale),
+                             0.10 * f, 0.03 * f, trunk_mat))
+    axis = top  # 树冠中心轴（枝条从这里向外展开）
+
+    # 三级分叉骨架：主枝向外上方展开，次枝分叉，细枝收梢；
+    # 所有枝段登记下来，柳丝就挂在这些枝段上
+    segments = []  # (起点, 终点, 挂丝权重)
+    branch_i = 0
+
+    def add_branch(start, mid, end, r_base, r_tip, weight):
+        nonlocal branch_i
+        parts.append(_branch(f"{name}_branch{branch_i}", tuple(start), tuple(mid),
+                             r_base, (r_base + r_tip) / 2, branch_mat, vertices=5))
+        parts.append(_branch(f"{name}_branch{branch_i}b", tuple(mid), tuple(end),
+                             (r_base + r_tip) / 2, r_tip, branch_mat, vertices=5))
+        segments.append((start, mid, weight * 0.55))
+        segments.append((mid, end, weight))
+        branch_i += 1
+        return mid, end
+
+    for i in range(main_count):
+        ang = i / main_count * math.tau + rng.uniform(-0.35, 0.35)
+        direction = Vector((math.cos(ang), math.sin(ang), 0))
+        # 低分叉：主枝从主干下半段就分出（参考图分叉点约 1/3 高）
+        start = trunk_pts[1].lerp(top, rng.uniform(0.05, 0.75))
+        # 喷泉形：枝条先向上拱到高处（mid 最高），再外抛垂落（end 低）
+        mid = axis + direction * crown_r * rng.uniform(0.42, 0.58)
+        mid.z = trunk_h + crown_r * rng.uniform(0.72, 0.95)
+        end = axis + direction * crown_r * rng.uniform(0.95, 1.10)
+        end.z = trunk_h + crown_r * rng.uniform(0.38, 0.62)
+        add_branch(start, mid, end, 0.15 * f, 0.035 * f, 1.0)
+        for _ in range(rng.randint(2, 3)):  # 次枝，同样先拱后垂
+            base = mid.lerp(end, rng.uniform(0.0, 0.8))
+            ang2 = ang + rng.uniform(-0.7, 0.7)
+            dir2 = Vector((math.cos(ang2), math.sin(ang2), 0))
+            end2 = axis + dir2 * crown_r * rng.uniform(0.95, 1.08)
+            end2.z = trunk_h + crown_r * rng.uniform(0.34, 0.66)
+            mid2 = base.lerp(end2, 0.45) + Vector((0, 0, crown_r * rng.uniform(0.16, 0.30)))
+            add_branch(base, mid2, end2, 0.055 * f, 0.018 * f, 1.25)
+            for _ in range(rng.randint(1, 2)):  # 细枝
+                base3 = mid2.lerp(end2, rng.uniform(0.4, 0.95))
+                ang3 = ang2 + rng.uniform(-0.6, 0.6)
+                dir3 = Vector((math.cos(ang3), math.sin(ang3), 0))
+                end3 = base3 + dir3 * crown_r * rng.uniform(0.14, 0.28)
+                end3.z = base3.z + crown_r * rng.uniform(-0.16, 0.02)
+                mid3 = base3.lerp(end3, 0.5) + Vector((0, 0, crown_r * 0.07))
+                add_branch(base3, mid3, end3, 0.020 * f, 0.007 * f, 1.5)
+
+    # 冠顶内层叶团垫底：圆顶隆起（中心高、边缘低），不露空心
+    for i in range(16):
+        ang = rng.uniform(0, math.tau)
+        dist = crown_r * rng.uniform(0.05, 0.72)
+        dome_z = trunk_h + crown_r * (0.55 + 0.42 * (1 - (dist / crown_r) ** 2))
+        core = _foliage_blob(
+            f"{name}_core{i}",
+            (axis.x + dist * math.cos(ang), axis.y + dist * math.sin(ang),
+             dome_z + rng.uniform(-0.05, 0.10) * crown_r),
+            crown_r * rng.uniform(0.24, 0.36),
+            _willow_material(variant, "dark", rng, explicit),
+            rng, min(1.0, jitter + 0.25), subdivisions=1)
+        core.scale.z *= 0.78  # 圆顶团块，不再压成扁伞盖
+        parts.append(core)
+
+    # 柳丝分层成簇（对照参考图）：先生成约 90 个簇心挂在枝端/
+    # 圆顶面/内层，柳丝成束从簇心下垂，束间留缝透光；
+    # 外层簇长帘近乎垂到地面，内层短簇错落成多层瀑布。
+    total_weight = sum(w for _, _, w in segments)
+    clusters = []  # (anchor, radial_frac, weight)
+    cluster_count = max(24, strand_count // 9)
+    for _ in range(cluster_count):
+        roll = rng.random()
+        if roll < 0.55:  # 枝端成束
+            pick = rng.uniform(0, total_weight)
+            anchor = None
+            for a, b, w in segments:
+                pick -= w
+                if pick <= 0:
+                    anchor = a.lerp(b, 0.35 + 0.65 * rng.random() ** 0.7)
+                    break
+            if anchor is None:
+                anchor = segments[-1][1].copy()
+        elif roll < 0.85:  # 圆顶面：中心高边缘低
+            ang = rng.uniform(0, math.tau)
+            dist = crown_r * math.sqrt(rng.random()) * 0.98
+            anchor = Vector((axis.x + dist * math.cos(ang),
+                             axis.y + dist * math.sin(ang),
+                             trunk_h + crown_r * (0.62 + 0.40 * (1 - (dist / crown_r) ** 2))
+                             + rng.uniform(-0.05, 0.08) * crown_r))
+        else:  # 内层短簇
+            ang = rng.uniform(0, math.tau)
+            dist = crown_r * rng.uniform(0.18, 0.55)
+            anchor = Vector((axis.x + dist * math.cos(ang),
+                             axis.y + dist * math.sin(ang),
+                             trunk_h + crown_r * rng.uniform(0.55, 0.85)))
+        radial = Vector((anchor.x - axis.x, anchor.y - axis.y, 0))
+        radial_frac = min(1.2, radial.length / max(0.01, crown_r))
+        clusters.append((anchor, radial_frac, rng.uniform(0.5, 1.6)))
+    cluster_weight = sum(w for _, _, w in clusters)
+    strands = {"dark": [], "mid": [], "light": []}
+    for _ in range(strand_count):
+        pick = rng.uniform(0, cluster_weight)
+        anchor, radial_frac = clusters[-1][0], clusters[-1][1]
+        for c_anchor, c_frac, w in clusters:
+            pick -= w
+            if pick <= 0:
+                anchor, radial_frac = c_anchor, c_frac
+                break
+        # 束内小偏移成束，束间天然留缝
+        anchor = anchor + Vector((rng.gauss(0, 0.10), rng.gauss(0, 0.10),
+                                  rng.gauss(0, 0.07))) * scale
+        radial = Vector((anchor.x - axis.x, anchor.y - axis.y, 0))
+        if radial.length < 0.05 * scale:
+            ang = rng.uniform(0, math.tau)
+            outward = Vector((math.cos(ang), math.sin(ang), 0))
+        else:
+            outward = radial.normalized()
+        # 分层长度：外层垂到近地面，内层停在半空错落
+        if radial_frac > 0.85:
+            bottom = rng.uniform(0.15, 0.85) * scale
+        elif radial_frac > 0.55:
+            bottom = rng.uniform(0.7, 1.9) * scale
+        else:
+            bottom = rng.uniform(1.5, 2.9) * scale
+        length = min(strand_len * rng.uniform(0.85, 1.25),
+                     max(0.35 * scale, (anchor.z - bottom) / 0.96))
+        tangent = Vector((-outward.y, outward.x, 0))
+        twist = rng.uniform(-0.7, 0.7)
+        side = tangent * math.cos(twist) + outward * math.sin(twist)
+        sway_phase = rng.uniform(-1, 1) * (0.3 + jitter)
+        phase = rng.uniform(0, math.tau)
+        width0 = rng.uniform(0.085, 0.145) * scale * min(1.25, math.sqrt(max(0.3, f)))
+        points, widths = [], []
+        for step in range(5):
+            t = step / 4
+            # 喷泉弧：先向上外抛，再垂落
+            point = anchor + outward * (length * 0.20 * math.sin(t * math.pi / 2))
+            point += tangent * (sway_phase * 0.05 * length * t * math.sin(t * 2.2 + phase))
+            point += wind_dir * (wind * length * 0.30 * t ** 1.6)
+            point += Vector((-wind_dir.y, wind_dir.x, 0)) * (
+                wind * length * 0.045 * t * math.sin(t * 3.1 + phase))
+            point.z = anchor.z + length * (0.09 * math.sin(t * math.pi * 0.75)
+                                           - 0.97 * t ** 1.65)
+            points.append(point)
+            widths.append(width0 * (1 - 0.85 * t))
+        if radial_frac < 0.5:
+            tier = "dark"
+        elif radial_frac < 0.9:
+            tier = "mid"
+        else:
+            tier = "light"
+        if rng.random() < 0.22:
+            tier = rng.choice(("dark", "mid", "light"))
+        strands[tier].append((points, widths, side))
+    for tier in ("dark", "mid", "light"):
+        if strands[tier]:
+            parts.append(_strand_mesh(
+                f"{name}_strands_{tier}", strands[tier],
+                _willow_material(variant, tier, rng, explicit),
+                sway_dir=wind_dir * (0.5 * scale) if sway else None))
+    return parts, "vegetation"
+
+
 def _tree(name, params, rng, scale):
     """树 v0.7.1 去假：噪声位移叶团/下垂裙边、弯曲主干+分枝+根外张、
-    深浅三档叶色、seed 驱动剪影不对称。旧参数全保留，新增 jitter/branches。"""
+    深浅三档叶色、seed 驱动剪影不对称。旧参数全保留，新增 jitter/branches。
+    v0.8 新增 style=willow 柳树（见 _willow）与 branch_levels
+    分叉层级（默认 1 = 现状不变，2 = 主枝再分细枝）。"""
     style = str(params.get("style") or "pine").lower()
+    if style == "willow":
+        return _willow(name, params, rng, scale)
     variant = str(params.get("variant") or "green").lower()
     if variant not in LEAF_TIERS:
         variant = "green"
     jitter = max(0.0, min(float(params.get("jitter") if params.get("jitter") is not None else 0.65), 1.0))
     branch_count = max(0, min(int(params.get("branches") if params.get("branches") is not None else 4), 8))
+    branch_levels = max(1, min(int(params.get("branch_levels")
+                                   if params.get("branch_levels") is not None else 1), 3))
     trunk_h = float(params.get("trunk_height") or 1.2) * scale * rng.uniform(0.85, 1.2)
     crown_r = float(params.get("crown_radius") or 1.1) * scale
     trunk_mat = _pool_material("Trunk", TRUNKS, rng, params.get("trunk_color"))
@@ -615,9 +890,17 @@ def _tree(name, params, rng, scale):
         # 分枝伸进每个外层叶团，树冠不是浮在干顶上
         for i, (bx, by, bz, br, tier) in enumerate(blobs[1:1 + branch_count]):
             start = (bend.x, bend.y, trunk_h * rng.uniform(0.75, 0.95))
-            parts.append(_branch(f"{name}_branch{i}", start,
-                                 (bx * 0.82, by * 0.82, bz - br * 0.35),
+            end = (bx * 0.82, by * 0.82, bz - br * 0.35)
+            parts.append(_branch(f"{name}_branch{i}", start, end,
                                  0.075 * scale, 0.03 * scale, branch_mat))
+            if branch_levels >= 2:  # 二级细枝：主枝中段再分叉进叶团边缘
+                for k in range(2):
+                    base = Vector(start).lerp(Vector(end), rng.uniform(0.45, 0.8))
+                    ang = rng.uniform(0, math.tau)
+                    tip = (bx + br * 0.7 * math.cos(ang), by + br * 0.7 * math.sin(ang),
+                           bz - br * rng.uniform(0.1, 0.5))
+                    parts.append(_branch(f"{name}_twig{i}_{k}", tuple(base), tip,
+                                         0.032 * scale, 0.012 * scale, branch_mat))
         for i, (bx, by, bz, br, tier) in enumerate(blobs):
             parts.append(_foliage_blob(f"{name}_crown{i}", (bx, by, bz), br, leaf(tier), rng, jitter))
             if variant == "snow" and i < 3:  # 团顶积雪：压扁白团
@@ -651,9 +934,18 @@ def _tree(name, params, rng, scale):
             reach = crown_r * rng.uniform(0.75, 1.0)
             end = (crown_base.x + reach * math.cos(ang), crown_base.y + reach * math.sin(ang),
                    trunk_h + total_h * rng.uniform(0.02, 0.10))
-            parts.append(_branch(f"{name}_branch{i}",
-                                 (bend.x, bend.y, trunk_h + total_h * 0.16), end,
+            branch_start = (bend.x, bend.y, trunk_h + total_h * 0.16)
+            parts.append(_branch(f"{name}_branch{i}", branch_start, end,
                                  0.06 * scale, 0.025 * scale, branch_mat))
+            if branch_levels >= 2:  # 二级细枝：垂枝再分叉，裙边下有骨架
+                for k in range(2):
+                    base = Vector(branch_start).lerp(Vector(end), rng.uniform(0.5, 0.85))
+                    ang2 = ang + rng.uniform(-0.55, 0.55)
+                    tip = (base.x + crown_r * rng.uniform(0.3, 0.45) * math.cos(ang2),
+                           base.y + crown_r * rng.uniform(0.3, 0.45) * math.sin(ang2),
+                           end[2] + rng.uniform(-0.06, 0.14) * scale)
+                    parts.append(_branch(f"{name}_twig{i}_{k}", tuple(base), tip,
+                                         0.026 * scale, 0.01 * scale, branch_mat))
             parts.append(_foliage_blob(f"{name}_droop{i}", end, crown_r * rng.uniform(0.26, 0.36),
                                        leaf("dark"), rng, jitter, subdivisions=0))
         for i in range(layers):
@@ -1799,6 +2091,484 @@ def _facade(name, params, rng, scale):
                                    "hint_extra": "正面朝 -Y，窗/门在 -Y 面；背后是实墙，贴中殿或单独作背景墙都行。"}
 
 
+# ------------------------------------------------------------------ 国风庭院（v0.8）
+# 参考国风庭院白模/渲染对照：飞檐楼亭、月洞门、假山、莲池、石灯笼。
+# 约定同古典建筑：原点底部中心、正面朝 -Y、进 Architecture 集合
+# （莲池/假山进 Vegetation/Props）。诚实边界：叶片是低多边形团块、
+# 材质是纯色程序色板，追的是构图与氛围，不是资产级叶片/贴图。
+
+CN_ROOFS = ["#4a5d5a", "#54655e", "#42534f", "#5d6d5a"]      # 青灰瓦
+CN_COLUMNS = ["#8c3b2e", "#7d3527", "#96503a"]               # 朱红柱
+CN_WALLS = ["#f2ede0", "#efe8d8", "#f6f1e4"]                 # 粉墙
+CN_MOSS = ["#5d7350", "#6b8260", "#4f6650"]                  # 苔藓
+
+
+def _cn_materials(params, rng):
+    roof = _pool_material("CnRoof", CN_ROOFS, rng, params.get("roof_color"))
+    column = _pool_material("CnColumn", CN_COLUMNS, rng, params.get("column_color"))
+    trim = _material("LP_CnTrim", str(params.get("trim_color") or "#e8dcc4"))
+    stone = _pool_material("StoneArch", STONES, rng, params.get("color"))
+    return roof, column, trim, stone
+
+
+def _roof_z(u, v, ridge_half_ratio):
+    """中式屋面高度比（0=檐口 1=屋脊）：凹曲面 + 四角起翘。
+
+    u/v 为 |x|/(w/2)、|y|/(d/2)；s 是到屋脊的归一化距离，
+    剖面 1-s^0.65 让近脊陡、近檐缓（举折感）；(u*v)^5 只在
+    四角起翘，檐口整体微抬。"""
+    u2 = max(0.0, u - ridge_half_ratio) / max(0.05, 1.0 - ridge_half_ratio)
+    s = min(1.0, max(v, u2))
+    return (1.0 - s ** 0.65) + 0.34 * (u * v) ** 5 + 0.05 * s ** 10
+
+
+def _chinese_roof_parts(prefix, cx, cy, z_base, width, depth, height, style,
+                        roof_mat, trim_mat, scale):
+    """一顶中式瓦顶（庑殿 wudian / 歇山 xieshan）：凹曲面网格+屋脊+
+    垂脊+瓦垄线+脊端饰。原点在檐口底面中心，z_base 为檐口高度。"""
+    hw, hd = width / 2, depth / 2
+    ridge_half = max(0.0, (width - depth) / 2)
+    if style == "xieshan":
+        ridge_half *= 0.55
+    elif width <= depth * 1.15:  # 方亭攒尖倾向：留短脊放宝顶
+        ridge_half = width * 0.10
+    rhr = ridge_half / hw if hw > 0 else 0.0
+    nx, ny = 16, 12
+    verts, faces = [], []
+    for j in range(ny + 1):
+        for i in range(nx + 1):
+            x = -hw + width * i / nx
+            y = -hd + depth * j / ny
+            z = z_base + height * _roof_z(abs(x) / hw, abs(y) / hd, rhr)
+            verts.append((cx + x, cy + y, z))
+    for j in range(ny):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            faces.append((a, a + 1, a + nx + 2, a + nx + 1))
+    bottom = len(verts)  # 檐口底面封口（仰视不露空心）
+    thick = 0.10 * scale
+    for j in range(ny + 1):
+        for i in range(nx + 1):
+            x = -hw + width * i / nx
+            y = -hd + depth * j / ny
+            verts.append((cx + x, cy + y, z_base - thick))
+    for j in range(ny):
+        for i in range(nx):
+            a = bottom + j * (nx + 1) + i
+            faces.append((a, a + nx + 1, a + nx + 2, a + 1))
+    edge = ([i for i in range(nx + 1)]
+            + [(j + 1) * (nx + 1) - 1 for j in range(1, ny)]
+            + [ny * (nx + 1) + i for i in range(nx, -1, -1)]
+            + [j * (nx + 1) for j in range(ny - 1, 0, -1)])
+    for k in range(len(edge)):
+        a, b = edge[k], edge[(k + 1) % len(edge)]
+        faces.append((a, b, bottom + b, bottom + a))
+    parts = [_smooth(_mesh_obj(f"{prefix}_roof", verts, faces, roof_mat, "architecture"))]
+    ridge_z = z_base + height
+    # 正脊 + 脊端鸱吻（小锥上翘）
+    parts.append(_box(f"{prefix}_ridge", (cx, cy, ridge_z + 0.07 * scale),
+                      (ridge_half * 2 + 0.5 * scale, 0.22 * scale, 0.18 * scale),
+                      trim_mat, "architecture"))
+    for side in (-1, 1):
+        parts.append(_cone(f"{prefix}_chiwen{side}",
+                           (cx + side * (ridge_half + 0.22 * scale), cy,
+                            ridge_z + 0.30 * scale),
+                           0.13 * scale, 0.5 * scale, trim_mat, "architecture",
+                           vertices=6, rotation=(0, side * 0.35, 0)))
+    # 垂脊：脊端到四角起翘处，分段贴合曲面
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            prev = None
+            for t in (0.0, 0.35, 0.65, 0.85, 1.0):
+                x = sx * (ridge_half + (hw - ridge_half) * t)
+                y = sy * hd * t
+                z = z_base + height * _roof_z(abs(x) / hw, abs(y) / hd, rhr) + 0.04 * scale
+                point = (cx + x, cy + y, z)
+                if prev is not None:
+                    beam = _beam(f"{prefix}_hip{sx}{sy}_{t}", prev, point,
+                                 0.055 * scale, trim_mat)
+                    if beam is not None:
+                        parts.append(beam)
+                prev = point
+            parts.append(_cone(f"{prefix}_corner{sx}{sy}",
+                               (cx + sx * hw, cy + sy * hd,
+                                z_base + height * 0.42),
+                               0.09 * scale, 0.42 * scale, trim_mat, "architecture",
+                               vertices=6, rotation=(sy * 0.3, -sx * 0.3, 0)))
+    # 瓦垄线：前后坡竖向细线，给纯色瓦面一点节奏（不冒充瓦片贴图）
+    tile_mat = _material(f"LP_CnTile_{roof_mat.name[-6:]}", "#3d4a47")
+    for i in range(-4, 5):
+        if i == 0:
+            continue
+        x = i * width / 10
+        for sy in (-1, 1):
+            prev = None
+            for t in (0.15, 0.45, 0.75, 1.0):
+                y = sy * hd * t
+                z = z_base + height * _roof_z(abs(x) / hw, t, rhr) + 0.015 * scale
+                point = (cx + x, cy + y, z)
+                if prev is not None:
+                    beam = _beam(f"{prefix}_tile{i}_{sy}_{t}", prev, point,
+                                 0.022 * scale, tile_mat, vertices=5)
+                    if beam is not None:
+                        parts.append(beam)
+                prev = point
+    if style == "xieshan":  # 山花板：脊端下方的三角墙面
+        for side in (-1, 1):
+            gx = cx + side * ridge_half
+            tri = [(gx, cy - hd * 0.55, z_base + height * 0.30),
+                   (gx, cy + hd * 0.55, z_base + height * 0.30),
+                   (gx, cy, ridge_z - 0.05 * scale)]
+            parts.append(_mesh_obj(f"{prefix}_gable{side}", tri, [(0, 1, 2)],
+                                   trim_mat, "architecture"))
+    return parts
+
+
+def _chinese_roof(name, params, rng, scale):
+    width = float(params.get("width") or 8.0) * scale
+    depth = float(params.get("depth") or 5.0) * scale
+    height = float(params.get("height") or 2.2) * scale
+    style = str(params.get("style") or "xieshan").lower()
+    if style not in ("xieshan", "wudian"):
+        style = "xieshan"
+    roof, _column, trim, _stone = _cn_materials(params, rng)
+    parts = _chinese_roof_parts(name, 0, 0, 0.10 * scale, width, depth, height,
+                                style, roof, trim, scale)
+    return parts, "architecture", {
+        "width": round(width, 3), "depth": round(depth, 3),
+        "height": round(height + 0.6 * scale, 3), "style": style,
+        "hint_extra": "原点在檐口底面中心；盖 facade 时 location z=墙顶，"
+                      "width/depth 比墙体各多出 0.8~1.2m 做挑檐。"}
+
+
+def _pavilion(name, params, rng, scale):
+    """中式亭：台基+朱红柱+额枋+美人靠座椅+飞檐瓦顶（单/双层檐）。"""
+    size = float(params.get("size") or 4.2) * scale
+    height = float(params.get("height") or 5.4) * scale
+    layers = max(1, min(int(params.get("layers") or 1), 2))
+    roof, column, trim, stone = _cn_materials(params, rng)
+    parts = []
+    plat_h = 0.35 * scale
+    parts.append(_box(f"{name}_platform", (0, 0, plat_h / 2),
+                      (size, size, plat_h), stone, "architecture"))
+    parts.append(_box(f"{name}_platform_trim", (0, 0, plat_h + 0.05 * scale),
+                      (size + 0.24 * scale, size + 0.24 * scale, 0.10 * scale),
+                      trim, "architecture"))
+    for i in range(3):  # 正面台阶（-Y）
+        parts.append(_box(f"{name}_step{i}",
+                          (0, -size / 2 - (2.5 - i) * 0.30 * scale,
+                           plat_h * (i + 1) / 6),
+                          (size * 0.45, 0.32 * scale, plat_h * (i + 1) / 3),
+                          stone, "architecture"))
+    inset = size / 2 - 0.45 * scale
+    col_h = height * (0.50 if layers == 1 else 0.42)
+    col_z0 = plat_h + 0.10 * scale
+    col_top = col_z0 + col_h
+    corners = [(-inset, -inset), (inset, -inset), (inset, inset), (-inset, inset)]
+    for i, (x, y) in enumerate(corners):
+        parts.append(_cylinder(f"{name}_colbase{i}", (x, y, col_z0 + 0.09 * scale),
+                               0.20 * scale, 0.18 * scale, stone, "architecture",
+                               vertices=10))
+        parts.append(_smooth(_cylinder(f"{name}_column{i}",
+                                       (x, y, col_z0 + col_h / 2), 0.14 * scale,
+                                       col_h, column, "architecture", vertices=12)))
+    # 额枋：柱顶四边横梁
+    for i in range(4):
+        x1, y1 = corners[i]
+        x2, y2 = corners[(i + 1) % 4]
+        length = math.hypot(x2 - x1, y2 - y1)
+        parts.append(_box(f"{name}_beam{i}", ((x1 + x2) / 2, (y1 + y2) / 2,
+                                              col_top - 0.14 * scale),
+                          (length, 0.16 * scale, 0.28 * scale), column,
+                          "architecture",
+                          rotation=(0, 0, math.atan2(y2 - y1, x2 - x1))))
+    # 美人靠：左右+背面座椅栏杆（正面留入口）
+    for i in (1, 2, 3):
+        x1, y1 = corners[i]
+        x2, y2 = corners[(i + 1) % 4]
+        length = math.hypot(x2 - x1, y2 - y1)
+        ang = math.atan2(y2 - y1, x2 - x1)
+        mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+        parts.append(_box(f"{name}_bench{i}", (mx, my, col_z0 + 0.45 * scale),
+                          (length - 0.2 * scale, 0.34 * scale, 0.09 * scale),
+                          column, "architecture", rotation=(0, 0, ang)))
+        parts.append(_box(f"{name}_rail{i}", (mx, my, col_z0 + 0.92 * scale),
+                          (length - 0.2 * scale, 0.10 * scale, 0.09 * scale),
+                          column, "architecture", rotation=(0, 0, ang)))
+        for k in range(5):
+            t = (k + 0.5) / 5
+            parts.append(_cylinder(f"{name}_bal{i}_{k}",
+                                   (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t,
+                                    col_z0 + 0.68 * scale),
+                                   0.035 * scale, 0.45 * scale, column,
+                                   "architecture", vertices=6))
+    if layers == 1:
+        roof_h = height - col_top
+        parts += _chinese_roof_parts(name, 0, 0, col_top, size * 1.28,
+                                     size * 1.28, roof_h, "wudian",
+                                     roof, trim, scale)
+        top_z = col_top + roof_h
+    else:
+        lower_h = height * 0.20
+        parts += _chinese_roof_parts(f"{name}_lower", 0, 0, col_top,
+                                     size * 1.30, size * 1.30, lower_h,
+                                     "wudian", roof, trim, scale)
+        upper_base = col_top + lower_h * 0.72
+        post_inset = inset * 0.55
+        for i, (x, y) in enumerate(((-post_inset, -post_inset),
+                                    (post_inset, -post_inset),
+                                    (post_inset, post_inset),
+                                    (-post_inset, post_inset))):
+            parts.append(_cylinder(f"{name}_post{i}",
+                                   (x, y, upper_base + 0.25 * scale),
+                                   0.09 * scale, 0.5 * scale, column,
+                                   "architecture", vertices=8))
+        upper_h = height - (upper_base + 0.5 * scale)
+        parts += _chinese_roof_parts(f"{name}_upper", 0, 0,
+                                     upper_base + 0.5 * scale,
+                                     size * 0.82, size * 0.82, upper_h,
+                                     "wudian", roof, trim, scale)
+        top_z = upper_base + 0.5 * scale + upper_h
+    # 宝顶
+    parts.append(_ico(f"{name}_finial", (0, 0, top_z + 0.28 * scale),
+                      0.17 * scale, trim, "architecture", scale=(1, 1, 1.25)))
+    parts.append(_cone(f"{name}_spire", (0, 0, top_z + 0.62 * scale),
+                       0.10 * scale, 0.45 * scale, trim, "architecture",
+                       vertices=8))
+    return parts, "architecture", {
+        "size": round(size, 3), "height": round(top_z + 0.85 * scale, 3),
+        "layers": layers,
+        "hint_extra": "正面（台阶/入口）朝 -Y；layers=2 为重檐。屋面是凹曲面"
+                      "网格+瓦垄线，不是瓦片贴图，近景别怼。"}
+
+
+def _moon_gate(name, params, rng, scale):
+    """月洞门：粉墙+圆形门洞+瓦压顶，径向网格开洞（不用布尔）。"""
+    width = float(params.get("width") or 6.0) * scale
+    height = float(params.get("height") or 3.6) * scale
+    depth = float(params.get("depth") or 0.35) * scale
+    gate_r = float(params.get("gate_radius") or 1.25) * scale
+    gate_r = min(gate_r, width / 2 - 0.4 * scale, height - 0.7 * scale)
+    roof, _column, trim, stone = _cn_materials(params, rng)
+    wall = _pool_material("CnWall", CN_WALLS, rng, params.get("wall_color"))
+    cz = gate_r + 0.12 * scale
+    segments = 44
+    hw = width / 2
+    verts, faces = [], []
+    for y in (-depth / 2, depth / 2):  # 前/后两层：内圈门洞 + 外圈墙边
+        for i in range(segments):
+            ang = math.tau * i / segments
+            verts.append((gate_r * math.cos(ang), y, cz + gate_r * math.sin(ang)))
+        for i in range(segments):
+            ang = math.tau * i / segments
+            dx, dz = math.cos(ang), math.sin(ang)
+            t = min(hw / abs(dx) if abs(dx) > 1e-6 else 1e9,
+                    (height - cz) / dz if dz > 1e-6 else 1e9,
+                    cz / -dz if dz < -1e-6 else 1e9)
+            verts.append((dx * t, y, cz + dz * t))
+    seg = segments
+    for layer in (0, 2 * seg):  # 正/背面径向四边形
+        for i in range(seg):
+            j = (i + 1) % seg
+            if layer == 0:
+                faces.append((layer + i, layer + seg + i, layer + seg + j, layer + j))
+            else:
+                faces.append((layer + i, layer + j, layer + seg + j, layer + seg + i))
+    for i in range(seg):  # 门洞内壁 + 墙外边
+        j = (i + 1) % seg
+        faces.append((i, j, 2 * seg + j, 2 * seg + i))
+        faces.append((seg + i, 2 * seg + seg + i, 2 * seg + seg + j, seg + j))
+    parts = [_mesh_obj(f"{name}_wall", verts, faces, wall, "architecture")]
+    # 门洞饰边：两面各一圈细环（分段小梁）
+    for y in (-depth / 2 - 0.02 * scale, depth / 2 + 0.02 * scale):
+        prev = None
+        for i in range(25):
+            ang = math.tau * i / 24
+            point = ((gate_r + 0.05 * scale) * math.cos(ang), y,
+                     cz + (gate_r + 0.05 * scale) * math.sin(ang))
+            if prev is not None:
+                beam = _beam(f"{name}_ring{y}_{i}", prev, point, 0.045 * scale, trim)
+                if beam is not None:
+                    parts.append(beam)
+            prev = point
+    parts.append(_box(f"{name}_plinth", (0, 0, 0.09 * scale),
+                      (width + 0.3 * scale, depth + 0.35 * scale, 0.18 * scale),
+                      stone, "architecture"))
+    parts += _chinese_roof_parts(f"{name}_cap", 0, 0, height + 0.04 * scale,
+                                 width + 0.7 * scale, depth + 0.85 * scale,
+                                 0.55 * scale, "wudian", roof, trim, scale)
+    return parts, "architecture", {
+        "width": round(width, 3), "height": round(height + 0.75 * scale, 3),
+        "gate_radius": round(gate_r, 3),
+        "hint_extra": "正面朝 -Y；门洞底距地约 0.12m，配 stepping 石板路穿门。"}
+
+
+def _rockery(name, params, rng, scale):
+    """假山：太湖石式竖石堆叠（噪声位移）+ 苔藓色层 + 顶部小叶团。"""
+    size = float(params.get("size") or 3.0) * scale
+    height = float(params.get("height") or 2.6) * scale
+    count = max(3, min(int(params.get("count") or 7), 20))
+    parts = []
+    for i in range(count):
+        main = i == 0
+        ang = rng.uniform(0, math.tau)
+        dist = 0.0 if main else rng.uniform(0.25, 0.5) * size
+        x, y = dist * math.cos(ang), dist * math.sin(ang) * 0.8
+        rock_h = height if main else height * rng.uniform(0.35, 0.75)
+        radius = size * (0.30 if main else rng.uniform(0.16, 0.26))
+        mossy = rng.random() < 0.45
+        mat = (_pool_material("CnMoss", CN_MOSS, rng) if mossy
+               else _pool_material("Rock", ROCKS, rng, params.get("color")))
+        rock = _ico(f"{name}_rock{i}", (x, y, rock_h * 0.42), radius, mat,
+                    "prop", subdivisions=2,
+                    scale=(rng.uniform(0.75, 1.0), rng.uniform(0.7, 0.95),
+                           rock_h / max(0.01, radius * 2)))
+        for vert in rock.data.vertices:
+            vert.co *= rng.uniform(0.78, 1.24)
+        rock.rotation_euler = (rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12),
+                               rng.uniform(0, math.tau))
+        parts.append(rock)
+        if rng.random() < 0.6:  # 石上苔藓叶团
+            parts.append(_foliage_blob(
+                f"{name}_moss{i}", (x + rng.uniform(-0.2, 0.2) * scale, y,
+                                    rock_h * rng.uniform(0.75, 0.95)),
+                radius * rng.uniform(0.45, 0.7),
+                _leaf_material("green", rng.choice(("dark", "mid")), rng),
+                rng, 0.7))
+    return parts, "prop", {"size": round(size, 3), "height": round(height, 3),
+                           "count": count,
+                           "hint_extra": "假山无真孔洞（太湖石透漏需布尔手修）；"
+                                         "换 seed 换堆法。"}
+
+
+def _lotus_flower(prefix, x, y, z, scale, rng, petal_mat, center_mat):
+    """一朵莲花：两层花瓣（压扁叶团倾斜排布）+ 莲蓬/花心。"""
+    parts = []
+    for layer, (count, tilt, dist, pscale) in enumerate(
+            ((8, 0.85, 0.16, 1.0), (6, 0.45, 0.09, 0.78))):
+        for i in range(count):
+            ang = math.tau * i / count + layer * 0.4 + rng.uniform(-0.08, 0.08)
+            petal = _ico(f"{prefix}_petal{layer}_{i}",
+                         (x + dist * scale * math.cos(ang),
+                          y + dist * scale * math.sin(ang),
+                          z + (0.10 - layer * 0.03) * scale),
+                         0.16 * scale * pscale, petal_mat, "vegetation",
+                         scale=(1.5, 0.62, 0.42))
+            petal.rotation_euler = (tilt * math.sin(ang), -tilt * math.cos(ang), ang)
+            parts.append(petal)
+    parts.append(_cone(f"{prefix}_pod", (x, y, z + 0.14 * scale),
+                       0.09 * scale, 0.16 * scale, center_mat, "vegetation",
+                       vertices=9))
+    return parts
+
+
+def _lotus_pond(name, params, rng, scale):
+    """莲池：反射水面+石沿+荷叶（缺口圆盘）+莲花+莲蓬，种子排布。"""
+    radius = float(params.get("radius") or 4.5) * scale
+    lotus_count = max(0, min(int(params.get("lotus_count")
+                                 if params.get("lotus_count") is not None else 6), 40))
+    leaf_count = max(0, min(int(params.get("leaf_count")
+                                if params.get("leaf_count") is not None else 26), 120))
+    parts = []
+    water = _material("LP_CnWater", str(params.get("water_color") or "#2e5f5a"),
+                      roughness=0.06)
+    bsdf = water.node_tree.nodes.get("Principled BSDF")
+    if bsdf is not None and "Metallic" in bsdf.inputs:
+        bsdf.inputs["Metallic"].default_value = 0.55  # 低粗糙+微金属=假反射
+    parts.append(_smooth(_cylinder(f"{name}_water", (0, 0, 0.06 * scale),
+                                   radius, 0.12 * scale, water, "prop",
+                                   vertices=40)))
+    parts.append(_cylinder(f"{name}_basin", (0, 0, 0.02 * scale),
+                           radius + 0.35 * scale, 0.10 * scale,
+                           _pool_material("Rock", ROCKS, rng), "prop",
+                           vertices=40))
+    for i in range(26):  # 石沿
+        ang = math.tau * i / 26 + rng.uniform(-0.05, 0.05)
+        r = radius + rng.uniform(0.18, 0.42) * scale
+        stone_r = rng.uniform(0.22, 0.42) * scale
+        rock = _ico(f"{name}_rim{i}", (r * math.cos(ang), r * math.sin(ang),
+                                       stone_r * 0.4), stone_r,
+                    _pool_material("Rock", ROCKS, rng), "prop",
+                    scale=(1.1, 0.9, 0.65))
+        for vert in rock.data.vertices:
+            vert.co *= rng.uniform(0.8, 1.2)
+        parts.append(rock)
+    leaf_mats = [_leaf_material("green", tier, rng) for tier in ("dark", "mid", "light")]
+    stem_mat = _material("LP_CnStem", "#4a7a4a")
+    for i in range(leaf_count):
+        ang, dist = rng.uniform(0, math.tau), radius * 0.88 * math.sqrt(rng.random())
+        x, y = dist * math.cos(ang), dist * math.sin(ang)
+        leaf_r = rng.uniform(0.32, 0.62) * scale
+        stem_h = rng.uniform(0.10, 0.42) * scale
+        parts.append(_cylinder(f"{name}_stem{i}", (x, y, 0.10 * scale + stem_h / 2),
+                               0.022 * scale, stem_h, stem_mat, "vegetation",
+                               vertices=5))
+        # 荷叶：缺口扇形盘，边缘微卷
+        segs, notch = 13, rng.uniform(0, math.tau)
+        verts = [(x, y, 0.12 * scale + stem_h)]
+        for k in range(segs + 1):
+            a = notch + (math.tau - 0.55) * k / segs
+            verts.append((x + leaf_r * math.cos(a), y + leaf_r * math.sin(a),
+                          0.12 * scale + stem_h + leaf_r * 0.16))
+        faces = [(0, k + 1, k + 2) for k in range(segs)]
+        leaf = _mesh_obj(f"{name}_leaf{i}", verts, faces,
+                         rng.choice(leaf_mats), "vegetation")
+        leaf.rotation_euler = (rng.uniform(-0.10, 0.10), rng.uniform(-0.10, 0.10), 0)
+        parts.append(leaf)
+    petal_mat = _pool_material("CnLotus", ["#f2a7c3", "#ee8fb5", "#f7c3d4"],
+                               rng, params.get("color"))
+    center_mat = _material("LP_CnPod", "#7a9a4a")
+    for i in range(lotus_count):
+        ang, dist = rng.uniform(0, math.tau), radius * 0.78 * math.sqrt(rng.random())
+        x, y = dist * math.cos(ang), dist * math.sin(ang)
+        stem_h = rng.uniform(0.35, 0.65) * scale
+        parts.append(_cylinder(f"{name}_fstem{i}", (x, y, 0.10 * scale + stem_h / 2),
+                               0.025 * scale, stem_h, stem_mat, "vegetation",
+                               vertices=5))
+        parts += _lotus_flower(f"{name}_lotus{i}", x, y, 0.14 * scale + stem_h,
+                               scale * rng.uniform(0.85, 1.2), rng,
+                               petal_mat, center_mat)
+    return parts, "vegetation", {
+        "radius": round(radius, 3), "lotus_count": lotus_count,
+        "leaf_count": leaf_count,
+        "hint_extra": "水面是低粗糙假反射（无真实折射/涟漪）；原点池心地面，"
+                      "水面 z≈0.12。散布 grass/flower 贴池边补细节。"}
+
+
+def _stone_lantern(name, params, rng, scale):
+    """石灯笼：底座+柱+中台+火袋（发光芯）+笠顶+宝珠。"""
+    height = float(params.get("height") or 1.6) * scale
+    roof, _column, trim, stone = _cn_materials(params, rng)
+    u = height / 2.23  # height 为含宝珠总高（部件按 1.6 基准排布后整体缩放）
+    parts = [
+        _box(f"{name}_base", (0, 0, 0.10 * u), (0.52 * u, 0.52 * u, 0.20 * u),
+             stone, "architecture"),
+        _cylinder(f"{name}_pillar", (0, 0, 0.52 * u), 0.11 * u, 0.66 * u,
+                  stone, "architecture", vertices=10),
+        _box(f"{name}_platform", (0, 0, 0.90 * u), (0.56 * u, 0.56 * u, 0.12 * u),
+             trim, "architecture"),
+    ]
+    glow = _emissive_material("#ffd98a", 2.2, prefix="LanternGlow")
+    parts.append(_box(f"{name}_core", (0, 0, 1.14 * u),
+                      (0.34 * u, 0.34 * u, 0.36 * u), glow, "architecture"))
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            parts.append(_box(f"{name}_post{sx}{sy}",
+                              (sx * 0.20 * u, sy * 0.20 * u, 1.14 * u),
+                              (0.07 * u, 0.07 * u, 0.40 * u), stone,
+                              "architecture"))
+    parts.append(_box(f"{name}_lintel", (0, 0, 1.36 * u),
+                      (0.56 * u, 0.56 * u, 0.09 * u), trim, "architecture"))
+    parts += _chinese_roof_parts(f"{name}_cap", 0, 0, 1.40 * u, 0.92 * u,
+                                 0.92 * u, 0.30 * u, "wudian", roof, trim, u)
+    parts.append(_ico(f"{name}_jewel", (0, 0, height + 0.12 * u), 0.09 * u,
+                      trim, "architecture", scale=(1, 1, 1.3)))
+    return parts, "architecture", {
+        "height": round(height + 0.25 * u, 3),
+        "hint_extra": "火袋发光芯+真实点光（light=false 可关）；沿路成对散布。"}
+
+
+
 ARCH_BUILDERS = {
     "column": _column,
     "colonnade": _colonnade,
@@ -1809,6 +2579,12 @@ ARCH_BUILDERS = {
     "balustrade": _balustrade,
     "facade": _facade,
     "obelisk": _obelisk,
+    "pavilion": _pavilion,
+    "chinese_roof": _chinese_roof,
+    "moon_gate": _moon_gate,
+    "rockery": _rockery,
+    "lotus_pond": _lotus_pond,
+    "stone_lantern": _stone_lantern,
 }
 
 
@@ -1933,7 +2709,8 @@ def game_marker(server, params):
 def game_prop(server, params):
     """低多边形游戏资产：tree/rock/house/lamp/fence/road/grass/flower +
     花海地铁 station_platform/train/track/neon_sign/tunnel_arch，
-    古典建筑 column/colonnade/arch/dome/pediment/stairs/balustrade/facade/obelisk（v0.7，obelisk v0.7.1）。
+    古典建筑 column/colonnade/arch/dome/pediment/stairs/balustrade/facade/obelisk（v0.7），
+    国风庭院 pavilion/chinese_roof/moon_gate/rockery/lotus_pond/stone_lantern/reed/shrub/bamboo_fence（v0.8）。
 
     通用 location/rotation_z/scale/seed/name；seed 决定配色与形态扰动，
     每栋房子/每棵树换个 seed 就不一样。details=false 可关房子细节件。
@@ -2037,6 +2814,90 @@ def game_prop(server, params):
             _finish(light_obj, "lighting")
         helpers.select_only([obj], active=obj)
         return {**helpers.describe_object(obj), "kind": kind, "collection": COLLECTIONS[collection]}
+    elif kind == "reed":
+        # 芦苇/水草丛：细长茎 + 棕色穗头 + 长叶，池边前景层
+        stalks = max(5, min(int(params.get("count") or 14), 40))
+        h = float(params.get("height") or 1.5) * scale
+        stem_mat = _pool_material("Grass", ["#5d7d4a", "#6b8a52", "#4f6f42"], rng,
+                                  params.get("color"))
+        head_mat = _material("LP_ReedHead", "#7a5a38")
+        for i in range(stalks):
+            ang, dist = rng.uniform(0, math.tau), rng.uniform(0, 0.34) * scale
+            x, y = dist * math.cos(ang), dist * math.sin(ang)
+            sh = h * rng.uniform(0.75, 1.2)
+            tilt = rng.uniform(0.03, 0.16)
+            parts.append(_cylinder(f"{name}_stalk{i}", (x, y, sh / 2),
+                                   0.016 * scale, sh, stem_mat, "vegetation",
+                                   vertices=5,
+                                   rotation=(tilt * math.cos(ang),
+                                             tilt * math.sin(ang), 0)))
+            if rng.random() < 0.75:  # 穗头
+                parts.append(_cone(f"{name}_head{i}",
+                                   (x + tilt * sh * 0.4 * math.sin(ang),
+                                    y - tilt * sh * 0.4 * math.cos(ang),
+                                    sh + 0.14 * scale),
+                                   0.045 * scale, 0.34 * scale, head_mat,
+                                   "vegetation", vertices=6))
+            for j in range(2):  # 长叶
+                lang = rng.uniform(0, math.tau)
+                parts.append(_cone(f"{name}_leaf{i}_{j}",
+                                   (x, y, sh * rng.uniform(0.3, 0.45)),
+                                   0.035 * scale, sh * rng.uniform(0.7, 1.0),
+                                   stem_mat, "vegetation", vertices=4,
+                                   rotation=(rng.uniform(0.35, 0.6) * math.cos(lang),
+                                             rng.uniform(0.35, 0.6) * math.sin(lang), 0)))
+        collection = "vegetation"
+    elif kind == "shrub":
+        # 灌木丛：多团噪声叶球簇 + 点缀小花，中景填充
+        radius = float(params.get("radius") or 0.8) * scale
+        variant = str(params.get("variant") or "green").lower()
+        if variant not in LEAF_TIERS:
+            variant = "green"
+        for i in range(rng.randint(4, 6)):
+            ang, dist = rng.uniform(0, math.tau), rng.uniform(0, 0.55) * radius
+            tier = rng.choice(("dark", "mid", "mid", "light"))
+            blob = _foliage_blob(
+                f"{name}_blob{i}",
+                (dist * math.cos(ang), dist * math.sin(ang),
+                 radius * rng.uniform(0.45, 0.8)),
+                radius * rng.uniform(0.5, 0.78),
+                _leaf_material(variant, tier, rng, params.get("color")),
+                rng, 0.7, subdivisions=1)
+            blob.scale.z *= 0.72
+            parts.append(blob)
+        if params.get("flowers", True):
+            for i in range(rng.randint(5, 9)):
+                ang, dist = rng.uniform(0, math.tau), rng.uniform(0.5, 0.95) * radius
+                parts.append(_ico(f"{name}_bloom{i}",
+                                  (dist * math.cos(ang), dist * math.sin(ang),
+                                   radius * rng.uniform(0.7, 1.25)),
+                                  0.07 * scale,
+                                  _pool_material("Petal", FLOWER_PETALS, rng),
+                                  "vegetation"))
+        collection = "vegetation"
+    elif kind == "bamboo_fence":
+        # 竹篱：竖竹竿密排 + 横绑杆，庭院背景边界
+        length = float(params.get("length") or 8.0) * scale
+        h = float(params.get("height") or 1.7) * scale
+        poles = max(4, min(int(length / (0.22 * scale)), 90))
+        bamboo = _pool_material("Bamboo", ["#a8a06a", "#97955e", "#b5ac76",
+                                           "#8a8f56"], rng, params.get("color"))
+        dark = _material("LP_BambooTie", "#5d5138")
+        for i in range(poles):
+            x = -length / 2 + length * i / max(1, poles - 1)
+            ph = h * rng.uniform(0.92, 1.05)
+            parts.append(_cylinder(f"{name}_pole{i}",
+                                   (x, rng.uniform(-0.02, 0.02) * scale, ph / 2),
+                                   0.035 * scale, ph, bamboo, "prop",
+                                   vertices=6,
+                                   rotation=(rng.uniform(-0.02, 0.02),
+                                             rng.uniform(-0.03, 0.03), 0)))
+        for rail_z in (0.35, 0.72):
+            parts.append(_cylinder(f"{name}_rail{rail_z}",
+                                   (0, 0.06 * scale, h * rail_z),
+                                   0.03 * scale, length, dark, "prop",
+                                   vertices=6, rotation=(0, math.pi / 2, 0)))
+        collection = "prop"
     elif kind == "fence":
         length = float(params.get("length") or 6.0) * scale
         posts = max(2, int(params.get("posts") or round(length / 1.4) + 1))
@@ -2116,15 +2977,22 @@ def game_prop(server, params):
             f"未知 prop kind：{kind}", code="BAD_REQUEST",
             hint="可用：tree / rock / house / lamp / fence / road / grass / flower / "
                  "station_platform / train / track / neon_sign / tunnel_arch / "
-                 "column / colonnade / arch / dome / pediment / stairs / balustrade / facade / obelisk",
+                 "column / colonnade / arch / dome / pediment / stairs / balustrade / facade / obelisk / "
+                 "pavilion / chinese_roof / moon_gate / rockery / lotus_pond / stone_lantern / reed / shrub / bamboo_fence",
         )
 
     obj = _join(parts, name, collection) if len(parts) > 1 else _reset_origin(parts[0])
     obj.location, obj.rotation_euler = loc, (0.0, 0.0, rot)
+    if params.get("sway") and obj.data.shape_keys and "Sway" in obj.data.shape_keys.key_blocks:
+        block = obj.data.shape_keys.key_blocks["Sway"]
+        for frame, value in ((1, 0.0), (30, 1.0), (60, 0.0), (90, -0.6), (120, 0.0)):
+            block.value = value
+            block.keyframe_insert("value", frame=frame)
+        block.value = 0.0
     if len(parts) == 1 and obj.name != name:
         obj.name = name
     # 霓虹/站台配真实点光源（Emission 本身不照亮周围，Eevee 需光源补氛围）
-    if params.get("light", True) and kind in ("neon_sign", "station_platform"):
+    if params.get("light", True) and kind in ("neon_sign", "station_platform", "stone_lantern"):
         cos_r, sin_r = math.cos(rot), math.sin(rot)
 
         def world_offset(dx, dy, dz):
@@ -2135,6 +3003,11 @@ def game_prop(server, params):
             glow_hex = str(params.get("color") or "#ff4fa3")
             _point_light(f"{name}_light", world_offset(0, -1.2 * scale, 0.8 * scale),
                          _hex_linear(glow_hex), float(params.get("light_energy") or 60.0))
+        elif kind == "stone_lantern":
+            lantern_h = float(params.get("height") or 1.6) * scale
+            _point_light(f"{name}_light", world_offset(0, 0, lantern_h * 0.72),
+                         (1.0, 0.78, 0.45),
+                         float(params.get("light_energy") or 18.0))
         else:
             length = float(params.get("length") or 60.0) * scale
             for i, (lx, hex_color) in enumerate(((-length * 0.3, "#ff6fae"),
@@ -2158,6 +3031,9 @@ def game_prop(server, params):
 def _vary_copy_colors(copy, rng):
     """linked 副本逐个换色：材质槽切到 OBJECT 链接，叶/岩/草/瓣从色板重抽。"""
     pools = tuple(
+        (f"Leaves{tier.capitalize()}Willow", WILLOW_TIERS[tier])
+        for tier in ("dark", "light", "mid")
+    ) + tuple(
         (f"Leaves{tier.capitalize()}{variant.capitalize()}", LEAF_TIERS[variant][tier])
         for variant in LEAF_TIERS for tier in ("dark", "light", "mid")
     ) + (("LeavesDark", LEAF_TIERS["green"]["dark"]),
@@ -2273,6 +3149,11 @@ ATMOSPHERE = {
                                   ("GameNeonPlatformCyan", (16, 6.5, 4.5), "#22d3ee", 650)]},
     "neon": None,  # cyberpunk 别名（下方解析）
     # 花海黄昏：粉橙晚霞 + 玫瑰雾 + 一盏粉霓虹补光（Bloomline 黄昏版）
+    # 国风清晨：暖阳低角度长影 + 青绿暗部环境 + 薄雾（庭院晨光）
+    "morning_garden": {"sun_energy": 4.2, "sun_color": (1.0, 0.82, 0.58),
+                       "sun_elevation": 14, "sun_angle": 1.6,
+                       "world": (0.55, 0.72, 0.66), "world_strength": 0.5,
+                       "fog": {"color": (0.72, 0.80, 0.72), "density": 0.0022}},
     "bloom_dusk": {"sun_energy": 2.6, "sun_color": (1.0, 0.45, 0.42), "sun_elevation": 6, "sun_angle": 1.4,
                    "world": (0.85, 0.42, 0.52), "world_strength": 0.5,
                    "fog": {"color": (0.88, 0.48, 0.58), "density": 0.003},
@@ -2315,7 +3196,9 @@ def _resolve_fog(value, preset):
 def game_atmosphere(server, params):
     """一键氛围：太阳（低角度长阴影）+ 天空 + 雾 + 出片色彩管理。
 
-    preset=day/sunset/night/overcast/cyberpunk（别名 neon）/bloom_dusk。
+    preset=day/sunset/night/overcast/cyberpunk（别名 neon）/bloom_dusk/morning_garden。
+    god_rays=true 开真体积丁达尔（高密度体积+前向散射）：Cycles CPU 极慢，
+    推荐本机 Eevee/GPU；无头预览可用假光束示意，别冒充真体积。
     cyberpunk/bloom_dusk 额外放粉/青/紫霓虹点光，切回其它预设自动移除。
     默认把 view_transform 设为 Standard（low-poly 色板在 AgX 下会发灰），
     standard_color=false 可关。
@@ -2324,7 +3207,7 @@ def game_atmosphere(server, params):
     preset = ATMOSPHERE.get(preset_name)
     if preset is None:
         raise protocol.CommandError(f"未知氛围 preset：{preset_name}", code="BAD_REQUEST",
-                                    hint="可用：day / sunset / night / overcast / cyberpunk / bloom_dusk")
+                                    hint="可用：day / sunset / night / overcast / cyberpunk / bloom_dusk / morning_garden")
     scene = bpy.context.scene
     azimuth = math.radians(float(params.get("sun_azimuth") or 35.0))
     elevation = math.radians(float(params.get("sun_elevation") or preset["sun_elevation"]))
@@ -2350,6 +3233,11 @@ def game_atmosphere(server, params):
         bg.inputs[1].default_value = preset["world_strength"]
 
     fog = _resolve_fog(params.get("fog", None), preset)
+    god_rays = params.get("god_rays") is True
+    if god_rays:  # 真体积光束：密度拉高 + 前向散射，太阳低角度才出柱
+        base = fog or {"color": (0.85, 0.82, 0.70), "density": 0.0}
+        fog = {"color": base["color"],
+               "density": max(float(base["density"]), 0.012)}
     for node in list(world.node_tree.nodes):
         if node.name == "GameFog":
             world.node_tree.nodes.remove(node)
@@ -2359,6 +3247,8 @@ def game_atmosphere(server, params):
         volume.name = "GameFog"
         volume.inputs["Color"].default_value = (*fog["color"], 1.0)
         volume.inputs["Density"].default_value = float(fog["density"])
+        if god_rays and "Anisotropy" in volume.inputs:
+            volume.inputs["Anisotropy"].default_value = 0.65
         if output is not None:
             world.node_tree.links.new(volume.outputs[0], output.inputs["Volume"])
 
@@ -2394,6 +3284,6 @@ def game_atmosphere(server, params):
                     pass
 
     return {"preset": preset_name, "sun": "GameSun", "sun_energy": sun.data.energy,
-            "fog": bool(fog), "neon_lights": neon_count,
+            "fog": bool(fog), "god_rays": god_rays, "neon_lights": neon_count,
             "hint": "已设 Standard 色彩管理保饱和 + Eevee 阴影/AO；视口切到材质预览（Z→Material Preview）"
                     "才能看到光影与霓虹，实色模式永远是平的。雾/天空/霓虹光导出引擎后需重设。"}

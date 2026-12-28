@@ -1,6 +1,6 @@
 ---
 name: blender-3d-artist
-description: Work like a senior 3D / technical artist in Blender through the blender_* tools (dsh-blender-studio MCP/DSH plugin). Use whenever the user asks to model, build a scene, refine a rough model, decimate, UV unwrap, or export a game-ready asset — covers task routing + production brief, reference-image analysis template and visual acceptance checklist, lowpoly/stylized style parameters, proportion/size tables, poly budgets, assembly order, detail cues, mesh QA, decimation, UV, LOD/collision/export specs per engine, observe/act closed-loop verification, roundtrip-verified export, and render-compare iteration.
+description: Work like a senior 3D / technical artist in Blender through the blender_* tools (dsh-blender-studio MCP/DSH plugin). Use whenever the user asks to model, build a scene, refine a rough model, decimate, UV unwrap, or export a game-ready asset — covers task routing + production brief, reference-image analysis template and visual acceptance checklist, lowpoly/stylized style parameters, proportion/size tables, poly budgets, assembly order, detail cues, mesh QA, decimation, UV, LOD/collision/export specs per engine, observe/act closed-loop verification, roundtrip-verified export, render-compare iteration, long-run autonomous iteration protocol, staged acceptance gates, and render-time estimation.
 ---
 
 # Blender 3D 美术经验（dsh-blender-studio）
@@ -38,6 +38,7 @@ UV 全碎——每步的检查点都在下面。
 | 建筑单体（房子/立面） | 体量先行 → 构件拼装 → 细节件 | `blender_prop kind=house/facade/arch/pediment/stairs/balustrade` | recipes 配方五、大教堂 |
 | 古典/地标建筑 | §0 粗模定体量 → 构件库组装 → 24mm 级广角机位验收 | `kind=column/colonnade/dome/facade/obelisk` + `blender_marker` 定位 | recipes 大教堂 |
 | 游戏场景（村庄/街区） | 地形 → 建筑落点 → 散布 → 氛围 → 渲染验收 | `blender_terrain` + `blender_prop` + `blender_scatter` + `blender_atmosphere` | recipes 低多边形村庄 |
+| 国风/中式庭院 | 构件组装（亭/月洞门/假山/莲池）→ 清晨氛围 → 低机位三层纵深 → 白模对照 | `kind=pavilion/chinese_roof/moon_gate/rockery/lotus_pond/stone_lantern` + `atmosphere preset=morning_garden`（god_rays 真体积仅 Eevee/GPU） | recipes 国风庭院 |
 | 氛围场景（地铁/赛博/夜景） | 构件组装 → 发光材质/霓虹 → 氛围预设 → 机位 | `kind=track/train/station_platform/neon_sign/tunnel_arch` + `atmosphere preset=cyberpunk/bloom_dusk` | recipes 花海地铁 |
 | 有参考图复刻 | §5 先交分析模板 → 相机对齐 → 最多 3 轮对比 | 渲染自检 + `blender_marker` + 按主体选上面任一行 | §5 |
 | 已有模型精修/交付 | 不重建：QA → 减面到预算 → UV → LOD/碰撞 → 导出回导 | `blender_mesh_qa/decimate/uv_unwrap/export verify_roundtrip=true` | recipes 成品工序、§9 |
@@ -378,6 +379,123 @@ observe（读真实状态）→ decide（对照简报/目标规格查差什么�
 - 工具边界：展开与覆盖率回报能做；texel density 自动
   统一、贴图烘焙、图集打包需手动或外部工具，不吹。
 
+## 10. 长跑迭代与分级验收（复杂场景/动画：放它自己跑，但要设门）
+
+复杂场景复原、整段动画这类任务，单轮对话做不完：
+要让 agent 长时间自主迭代（看渲染图→改模型→再渲染），
+人只在关键门上验收。长跑不是「一句话丢过去等奇迹」，
+跑得越久，越要在开跑前把门和预算写死——否则十小时后
+拿回一个比例错了的精细模型，返工比从头还贵。
+（工作流经验借鉴王温特《到底怎么用 6.3Astra 做建模动画》
+的持续模式实测与 blender-strata 的分阶段冻结流水线，
+见文末致谢；落点为本仓库工具与关卡。）
+
+### 10.1 什么时候值得长跑
+
+- **值得**：有明确参考（参考图/铜版画/照片集）的大场景复原、
+  建筑群、整段运镜动画——目标可对照、轮次必然多、
+  每轮改动可渲染验证。
+- **不值得**：一句话小场景、单件道具、需求本身还没定
+  （风格/尺寸/用途在变）。这类先走路由简报+§0 分阶段，
+  长跑只会把模糊需求放大成模糊成品。
+- **参考先行**：没参考图就先生成参考图或搜集资料
+  （历史建筑查图纸/铜版画），按 §5.1 交分析模板；
+  参考锁定后长跑中途不换参考，换参考等于重开。
+
+### 10.2 开跑前锁定（简报即合同）
+
+在 Production Brief 基础上再锁四样，写进运行日志文件，
+长跑中途不许 agent 自行更改，要改先停下报用户：
+
+```
+目标与参考：复刻什么、参考图哪几张、验收机位哪几个
+预算：token/费用上限、墙钟时间上限（如 2 小时先报一轮）
+阶段门：每阶段验收标准（见 10.3/10.4），过门才进下一阶段
+熔断线：连续 N 轮（默认 3）验收指标无改善就停下汇报
+```
+
+### 10.3 阶段冻结（每阶段只改一个域）
+
+长跑按域分阶段，前一阶段过门后冻结为只读不变量，
+后一阶段不许顺手改前面的东西（改了就退回该阶段重验）：
+
+1. **体量/剪影**（§0 粗模）：尺寸表、部件清单、机位；
+2. **结构/构件**：正式构件替换占位、细节件；
+3. **材质/色板**：分区上色，色板 hex 锁定后冻结；
+4. **光影/氛围**：灯光、雾、曝光（调光单独一轮，§0）；
+5. **动画/运镜**（如有）：相机路径、节奏；
+6. **渲染交付**：按 10.5 估算后出终稿。
+
+每阶段结束跑确定性审计再渲染过门：面数看
+`blender_mesh_qa`、位置/尺寸看工具返回、画面看同机位渲染
+（§8.5 observe 纪律在长跑里同样成立）。
+中途检查点：每过一门存一份 .blend 快照+一张验收图+
+一段日志（改了什么、指标变化、还差什么），
+崩了/跑偏了能退回上一门，不从零重来。
+
+### 10.4 分级验收（便宜的先过，贵的最后）
+
+验收按成本从低到高分级，不过门不进下一级，
+更不许跳过低级直接渲终稿：
+
+| 级 | 看什么 | 过门标准 | 不过退回 |
+| --- | --- | --- | --- |
+| 1 单帧静帧 | 验收机位一张图：剪影/比例/色板/光影（§5.4 清单） | 清单全勾、偏差有测量值 | §5.3 对应轮次 |
+| 2 短动画/多机位 | 3 秒动画或 3–4 个机位静帧：运镜顺不顺、换角度穿不穿帮、背面推测合不合理 | 无穿帮、无跳变、主体始终在画内 | 动画/机位阶段 |
+| 3 低清样片 | 整段低分辨率低采样（如 360p/采样 4）：节奏、时长、整体叙事 | 节奏对、无废镜头、时长达标 | 动画阶段 |
+| 4 终稿 | 按 10.5 估算的分辨率/采样全片渲染 | 噪点/曝光达标、文件可重开（10.6） | 渲染参数，不动模型 |
+
+- 本仓库目前**没有相机动画工具**：第 2 级先用
+  `blender_render_view` 多机位静帧（front/side/top/iso
+  或自定义验收机位）替代，交付说明标注「动画未验」，
+  不拿静帧冒充动画验收；柳丝 `sway` 这类形态键动画
+  可在 Blender 里播放抽查关键帧。
+- 验收可找第二个 agent/模型独立评审（§8 证据优先顺序），
+  评审意见写成可执行项，不采信「感觉不错」。
+- **人工关卡不可省**：每个阶段门的验收图先给用户看，
+  用户点头才进下一阶段/才推送仓库（本仓库规矩：
+  无头渲染自检→发图→批准→推送→用户本机实测）。
+  长跑省的是 agent 的轮次，不是人的判断。
+
+### 10.5 渲染时间估算（先试渲，再承诺）
+
+终稿渲染动辄数小时，开渲前必须估算，步骤可执行：
+
+1. **试渲 1 帧计时**：终稿机位、终稿分辨率、终稿采样，
+   渲画面最复杂的一帧（主体占画最大/发光件最多），
+   记录单帧秒数 t。
+2. **线性推算**：总时长 ≈ t × 帧数。
+   帧数 = 时长（秒）× 帧率（如 30 秒 × 24fps = 720 帧）。
+   示例（数字为示例）：单帧 45 秒 × 720 帧 ≈ 9 小时。
+   分辨率或采样变化时按像素数×采样数比例缩放：
+   360p/采样 4 的预览帧与 4K/采样 32 的终稿帧
+   成本差约两个数量级，别拿预览速度估终稿。
+3. **显存检查**：试渲时看显存占用，场景面数/贴图/
+   体积（god_rays 真体积最吃显存）超显存会爆或
+   掉到 CPU 慢几十倍；超了先降采样/关体积/减面，
+   不要硬开终稿等它崩。
+4. **本地 vs 云端决策**：估算 > 一夜（约 8 小时）或
+   显存不够 → 云端 GPU 渲染（按小时计费，先小样验证
+   环境与文件完整性）；估算在 1–2 小时内 → 本地渲，
+   省去传文件与环境对齐成本。无头 CPU 环境只做
+   验收静帧与低清样片，不承诺终稿速度。
+5. **分档纪律**：预览档（低清/低采样）迭代画面，
+   终稿档只在第 3 级样片过门后开一次；
+   终稿参数（分辨率/采样/降噪）写进日志，
+   重渲可复现。
+
+### 10.6 工程可重开（交付的是工程，不只是一张图）
+
+- 交付物包含：.blend 工程 + 参数清单（构件参数/种子/
+  氛围预设/机位/渲染参数）+ 验收图。种子写死，
+  同参数重跑得到同一场景（散布/树形靠 seed 复现）。
+- 换机位重拍流程：打开工程→只改相机（位置/焦段）→
+  按 10.4 从第 1 级静帧门重新验收→需要动画再走
+  第 2–4 级。模型冻结不动，换机位不等于重建模。
+- 版本快照：每过一门另存一份（scene_stage1.blend…），
+  终稿工程与验收图同目录，文件名带版本号，
+  重发图片换新文件名防客户端缓存旧图。
+
 ## 参考与致谢
 
 本 Skill 的结构与检查清单借鉴了以下开源项目（均为 MIT 许可证，
@@ -397,4 +515,9 @@ observe（读真实状态）→ decide（对照简报/目标规格查差什么�
 - [majidmanzarpour/blender-game-skills](https://github.com/majidmanzarpour/blender-game-skills)
   —— blender-image-to-3d 的分阶段门禁、参考图测量迭代、推测标注；
 - [digitalkeed/blender-agent-skills](https://github.com/digitalkeed/blender-agent-skills)
-  —— 3d-review 的证据优先评审顺序与可执行反馈写法。
+  —— 3d-review 的证据优先评审顺序与可执行反馈写法；
+- 王温特《到底怎么用 6.3Astra 做建模动画》（抖音，2026-12-20）
+  与 [naddrzz/blender-strata](https://github.com/naddrzz/blender-strata)
+  —— §10 长跑迭代协议、分级验收（单帧→短动画→低清样片→终稿）、
+  试渲估算渲染时间与阶段冻结的工作流经验，文字原创、
+  落点为本仓库工具与人工关卡。
