@@ -154,12 +154,12 @@ UV 全碎——每步的检查点都在下面。
 
 | 维度 | lowpoly（低多边形） | stylized（风格化） |
 | --- | --- | --- |
-| 单件面数 | 道具 100–800 三角面；树 300–1,000（咱们 pine 约 750、round 约 350）；房子 500–2,000 | 道具 800–3,000；主体建筑/载具 3k–15k，细节件可以密 |
+| 单件面数 | 道具 100–800 三角面；树 800–2,500（咱们叶卡版 pine/round 约 1,050 面；willow 默认旧柳丝垂帘约 4,600 面、显式 `leaf_cards=true` 柳叶卡约 2,050 面；`leaf_cards=false` 团块版 pine 约 750、round 约 350）；房子 500–2,000 | 道具 800–3,000；主体建筑/载具 3k–15k，细节件可以密 |
 | 曲面段数 | 圆柱/球 8–16 段，剪影顺滑即可；地形 `blender_terrain resolution=32–64` | 16–32 段；地形 `resolution=64–128`，`height` 起伏更明显 |
 | 倒角 | 可有可无，锐边+平面着色就是风格；大件棱边 5–20mm 防「纸片感」 | 必倒角 2–10mm + 平滑着色，靠高光出层次（§2.4） |
 | 材质 | 纯色平面色块，`color_by_height=true` 让地形按高度分色带；粗糙度拉满、无贴图 | 主/辅/点缀三色分层（§3），粗糙度有对比；程序材质预设（木/石/金属）可用 |
 | 色板 | 高饱和、少色相：一场景 5–8 个主色，`vary_color=true` 在色板内抖动 | 色相更克制、明度分层；叶色三档（内暗外亮）就是 stylized 的分层法 |
-| 树/植被 | `kind=tree jitter=0.3–0.5`（更几何）、`branches=0–2`、`layers=3–4` | `jitter=0.65`（默认）、`branches=4`、`layers=4–5`，`variant` 按季节选 |
+| 树/植被 | `kind=tree leaf_cards=false jitter=0.3–0.5`（团块树冠、更几何）、`branches=0–2`、`layers=3–4` | 松/圆叶卡默认开（枝叶分明；willow 默认旧柳丝垂帘）`jitter=0.65`、`branches=4`、`layers=4–5`、`leaf_density=1–1.4`，`variant` 按季节选 |
 | 散布密度 | 疏：`blender_scatter count` 按面积约 1 棵/40–80㎡，`scale_range=[0.8,1.3]`，`tilt≤0.05` | 密：1 棵/15–40㎡ + 草/花点缀（`kind=grass/flower`），`scale_range=[0.7,1.45]`（默认） |
 | 光照氛围 | `blender_atmosphere preset=day/sunset`，雾关或极淡，阴影硬朗 | `preset=sunset/bloom_dusk/cyberpunk`，雾定纵深（`fog`），发光件 `glow=true` 当视觉锚点 |
 | 验收机位 | 35–50mm 中焦，剪影和色块可读为准 | 24–35mm 带环境叙事，近景看细节件与材质分层 |

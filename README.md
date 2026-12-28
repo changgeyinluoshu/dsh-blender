@@ -115,7 +115,7 @@ DSH 侧插件只负责「发指令」，真正动手的是 Blender 里的 **DSH 
 **② 从 zip 安装**（Blender 4.2+ 的 Extensions 面板或老版本的 Add-ons 面板）：
 
 ```bash
-npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.8.0.zip
+npm run pack:addon    # 生成 dist/dsh_blender_bridge-0.9.0.zip
 ```
 
 然后在 Blender 里 `Edit > Preferences > Add-ons > Install from Disk…`（4.2+ 是 `Extensions > Install from Disk…`）选择该 zip。
@@ -180,7 +180,7 @@ blender_configure action=doctor
 | `blender_file` | undo / redo / save / save_as / open / new / revert |
 | `blender_run_python` | 在 Blender 主线程执行任意 bpy 片段（万能逃生口） |
 | `blender_terrain` | 游戏地形：多倍频噪声、中心压平、顶点色按高度+坡度平滑过渡，`shape=island` 圆形岛屿 |
-| `blender_prop` | 低多边形资产：tree（松/圆冠/垂柳 willow：池边大柳（高约8m冠幅约10m，喷泉圆顶冠、低分叉粗干）900柳丝分层成簇垂帘（外层垂近地面、束间透光、银绿三档）+随风飘移/sway摆动，秋色/雪顶）/ rock / house（地基/屋檐/烟囱/窗框/台阶，seed 换配色）/ lamp / fence / road（路肩/车辙/路边石）/ grass / flower（`glow` 发光花瓣）/ station_platform（屏蔽门/发光站名牌/广告灯箱）/ train（多节列车/发光车窗/受电弓）/ track（钢轨/轨枕/道砟）/ neon_sign（霓虹灯牌）/ tunnel_arch（拱顶隧道发光环）/ column（四种柱式）/ colonnade（直/弧形柱廊）/ arch（拱门）/ dome（穹顶+采光亭）/ pediment（三角楣）/ stairs（台阶）/ balustrade（栏杆）/ facade（拱窗立面）/ obelisk（方尖碑）/ pavilion（重檐亭）/ chinese_roof（歇山/庑殿瓦顶）/ moon_gate（月洞门）/ rockery（假山）/ lotus_pond（莲池）/ stone_lantern（石灯笼）/ reed（芦苇）/ shrub（灌木）/ bamboo_fence（竹篱） |
+| `blender_prop` | 低多边形资产：tree（松/圆冠/垂柳 willow：v0.9 松/圆默认枝骨架+叶卡枝叶分明（程序叶纹理 alpha 裁切、打包进 .blend/GLB 嵌入，leaf_density 调密度，leaf_cards=false 回退团块）；池边大柳默认旧柳丝垂帘（显式 leaf_cards=true 才挂柳叶卡，高约8m冠幅约10m，喷泉圆顶冠、低分叉粗干）柳丝分层成簇垂帘（外层垂近地面、束间透光、银绿三档）+随风飘移/sway摆动，秋色/雪顶）/ rock / house（地基/屋檐/烟囱/窗框/台阶，seed 换配色）/ lamp / fence / road（路肩/车辙/路边石）/ grass / flower（`glow` 发光花瓣）/ station_platform（屏蔽门/发光站名牌/广告灯箱）/ train（多节列车/发光车窗/受电弓）/ track（钢轨/轨枕/道砟）/ neon_sign（霓虹灯牌）/ tunnel_arch（拱顶隧道发光环）/ column（四种柱式）/ colonnade（直/弧形柱廊）/ arch（拱门）/ dome（穹顶+采光亭）/ pediment（三角楣）/ stairs（台阶）/ balustrade（栏杆）/ facade（拱窗立面）/ obelisk（方尖碑）/ pavilion（重檐亭）/ chinese_roof（歇山/庑殿瓦顶）/ moon_gate（月洞门）/ rockery（假山）/ lotus_pond（莲池）/ stone_lantern（石灯笼）/ reed（芦苇）/ shrub（灌木，叶卡簇）/ bamboo_fence（竹篱） |
 | `blender_scatter` | 随机散布（种子可复现、避开中心、贴地、缩放/倾斜/逐个换色、linked 实例） |
 | `blender_atmosphere` | 氛围预设：day / sunset / night / overcast / cyberpunk（深蓝紫+粉青霓虹点光+紫雾）/ bloom_dusk（花海黄昏）（长阴影太阳+天空+雾+Standard 色彩保饱和） |
 | `blender_mesh_qa` | 网格体检：三角面/非流形/松散/零面积/法线/n-gon/UV/材质/包围盒 + 问题清单，可带面数预算 |

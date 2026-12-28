@@ -18,7 +18,7 @@ import os
 import random
 
 import bpy  # type: ignore[import-not-found]
-from mathutils import Vector  # type: ignore[import-not-found]
+from mathutils import Quaternion, Vector  # type: ignore[import-not-found]
 
 import dsh_helpers as helpers
 import dsh_protocol as protocol
@@ -586,6 +586,245 @@ def _willow_material(variant, tier, rng, explicit=None):
     return _material(f"LP_Leaves{tier.capitalize()}Willow_{color.lstrip('#')}", color)
 
 
+# ------------------------------------------------------------------ 叶片卡片（v0.9）
+# 游戏级树：完整枝骨架 + 枝端叶卡（带叶形 alpha 的面片）。
+# 叶纹理程序生成（灰度明暗 + alpha 叶形），颜色由材质三档色乘上去，
+# 所以 variant/显式色/scatter 换色都沿用旧色板逻辑。纹理打包进
+# .blend，导出 GLB 时随材质嵌入（见 recipes 导出说明）。
+# leaf_cards 默认开（v0.9 起松/圆/灌木默认枝叶分明）；例外：
+# willow 默认关（旧柳丝垂帘更整，叶卡垂帘偏潦草），显式
+# leaf_cards=true 才给柳挂叶卡。leaf_cards=false 回退 v0.8
+# 的团块/裙边/柳丝带，旧场景要复现旧面数时用它。
+# leaf_density 0.4-1.8 调叶卡密度（默认 1）。
+
+_LEAF_TEX_SIZE = 256
+
+
+def _leaf_cards_enabled(params, default=True):
+    value = params.get("leaf_cards")
+    if value is None:
+        return default
+    return value is not False
+
+
+def _leaf_density(params):
+    try:
+        return max(0.4, min(float(params.get("leaf_density") or 1.0), 1.8))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _draw_leaf(pixels, size, cx, cy, angle, length, width, shade, rng):
+    """在像素缓冲里画一片尖叶（椭圆收尖 + 中脉暗线）。
+
+    坐标为图像像素（y 向上，与 UV v 一致）；angle 为叶尖方向。
+    只写 alpha 更实/更亮的像素，后画的亮叶盖住暗叶出层次。
+    """
+    dx, dy = math.cos(angle), math.sin(angle)
+    px, py = -dy, dx
+    reach = length * 0.62 + width
+    x0, x1 = max(0, int(cx - reach)), min(size - 1, int(cx + reach))
+    y0, y1 = max(0, int(cy - reach)), min(size - 1, int(cy + reach))
+    for yy in range(y0, y1 + 1):
+        for xx in range(x0, x1 + 1):
+            rx, ry = xx - cx, yy - cy
+            u = (rx * dx + ry * dy) / length + 0.5  # 0 叶柄 → 1 叶尖
+            if u < 0.0 or u > 1.0:
+                continue
+            v = rx * px + ry * py
+            half = width * 0.5 * (math.sin(math.pi * (u ** 0.82)) ** 0.7)
+            if abs(v) > half:
+                continue
+            # 明暗：叶尖亮、边缘暗、中脉一条暗线
+            value = shade * (0.84 + 0.30 * u) * (1.0 - 0.22 * abs(v) / max(1.0, half))
+            if abs(v) < 1.1:
+                value *= 0.62
+            idx = (yy * size + xx) * 4
+            if pixels[idx + 3] < 1.0 or value > pixels[idx]:
+                pixels[idx] = pixels[idx + 1] = pixels[idx + 2] = min(1.0, value)
+                pixels[idx + 3] = 1.0
+
+
+def _leaf_texture(kind):
+    """程序生成叶簇纹理（broad 阔叶 / needle 针叶 / willow 柳叶）。
+
+    灰度图：材质色乘上去定色调，明暗在图里。生成后打包进 .blend，
+    不依赖外部素材文件；同名复用，一场戏只生成一次。
+    """
+    name = f"DSH_Leaf_{kind}"
+    img = bpy.data.images.get(name)
+    if img is not None and img.size[0] == _LEAF_TEX_SIZE:
+        return img
+    size = _LEAF_TEX_SIZE
+    rng = random.Random({"broad": 9101, "needle": 9202, "willow": 9303}.get(kind, 9000))
+    pixels = [0.0] * (size * size * 4)
+    leaves = []  # (shade, cx, cy, angle, length, width)，暗的先画
+    if kind == "needle":
+        # 针簇：几个簇心向外扇形喷针，针细长
+        for _ in range(8):
+            ox, oy = rng.uniform(0.25, 0.75) * size, rng.uniform(0.25, 0.75) * size
+            base_ang = rng.uniform(0, math.tau)
+            for _ in range(42):
+                ang = base_ang + rng.gauss(0, 0.85)
+                length = rng.uniform(50, 90)
+                leaves.append((rng.uniform(0.62, 1.12),
+                               ox + math.cos(ang) * length * 0.42,
+                               oy + math.sin(ang) * length * 0.42,
+                               ang, length, rng.uniform(3.0, 5.0)))
+    elif kind == "willow":
+        # 柳叶：从卡片上部垂下长窄叶，方向朝下（UV v 向下）
+        for _ in range(72):
+            length = rng.uniform(88, 145)
+            cx = rng.uniform(0.04, 0.96) * size
+            cy = size - rng.uniform(0, 0.30) * size - length * 0.42
+            ang = -math.pi / 2 + rng.gauss(0, 0.30)
+            leaves.append((rng.uniform(0.58, 1.12), cx, cy, ang,
+                           length, rng.uniform(6.0, 10.0)))
+    else:  # broad 阔叶簇：叶向外展开，中心密边缘疏
+        for _ in range(72):
+            ang = rng.uniform(0, math.tau)
+            dist = size * 0.30 * math.sqrt(rng.random())
+            cx = size / 2 + dist * math.cos(ang)
+            cy = size / 2 + dist * math.sin(ang)
+            leaf_ang = ang + rng.gauss(0, 0.65)
+            leaves.append((rng.uniform(0.58, 1.15), cx, cy, leaf_ang,
+                           rng.uniform(42, 72), rng.uniform(15, 26)))
+    for shade, cx, cy, ang, length, width in sorted(leaves):
+        _draw_leaf(pixels, size, cx, cy, ang, length, width, shade, rng)
+    if img is not None:
+        bpy.data.images.remove(img)
+    img = bpy.data.images.new(name, width=size, height=size, alpha=True)
+    try:
+        # 必须在写像素前设：写完再改 colorspace 会触发重载清图
+        # （实测变全黑不透明），顺序反了叶卡全黑。
+        img.colorspace_settings.name = "sRGB"
+    except Exception:
+        pass
+    img.pixels = pixels
+    img.update()
+    try:
+        # 生成图直接 pack 会失败：先落临时 PNG 再打包进 .blend，
+        # 之后贴图随文件走，导出 GLB 时嵌入，不依赖外部素材。
+        tmp = os.path.join(bpy.app.tempdir, f"{name}.png")
+        img.filepath_raw = tmp
+        img.file_format = "PNG"
+        img.save()
+        img.pack()
+    except Exception:
+        pass
+    return img
+
+
+def _leaf_card_material(kind, variant, tier, rng, explicit=None, willow=False,
+                        fixed_color=None, name_prefix=None):
+    """叶卡材质：程序叶纹理 × 三档叶色，alpha 裁切（非半透明混合）。
+
+    裁切走 Transparent/Principled 按 alpha 阈值切换：Cycles 阴影
+    透出叶形，Eevee 用 DITHERED 表面渲染兼容；双面可见（不剔除
+    背面）。材质名保留 Leaves{档}{变体} 前缀，scatter 换色靠它
+    识别（换色时重建叶卡材质，不丢纹理）。
+    """
+    if fixed_color:
+        color = fixed_color
+        name = (f"LP_{name_prefix}_Card{kind.capitalize()}_{color.lstrip('#')}"
+                if name_prefix else
+                f"LP_SnowCap_Card{kind.capitalize()}_{color.lstrip('#')}")
+    elif explicit:
+        factor = {"dark": 0.55, "mid": 1.0, "light": 1.35}[tier]
+        color = _shade_hex(explicit, factor)
+        name = f"LP_Leaves{tier.capitalize()}_Card{kind.capitalize()}_{color.lstrip('#')}"
+    elif willow and variant in ("green", "spring"):
+        color = rng.choice(WILLOW_TIERS[tier])
+        name = (f"LP_Leaves{tier.capitalize()}Willow_Card{kind.capitalize()}_"
+                f"{color.lstrip('#')}")
+    else:
+        color = rng.choice(LEAF_TIERS.get(variant, LEAF_TIERS["green"])[tier])
+        name = (f"LP_Leaves{tier.capitalize()}{variant.capitalize()}_Card"
+                f"{kind.capitalize()}_{color.lstrip('#')}")
+    mat = bpy.data.materials.get(name)
+    if mat is not None and mat.use_nodes and \
+            any(n.type == "TEX_IMAGE" for n in mat.node_tree.nodes):
+        return mat
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    mix = nodes.new("ShaderNodeMixShader")
+    transparent = nodes.new("ShaderNodeBsdfTransparent")
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = 0.9
+    tex = nodes.new("ShaderNodeTexImage")
+    tex.image = _leaf_texture(kind)
+    tex.interpolation = "Linear"
+    multiply = nodes.new("ShaderNodeMixRGB")
+    multiply.blend_type = "MULTIPLY"
+    multiply.inputs["Fac"].default_value = 1.0
+    multiply.inputs["Color2"].default_value = (*_hex_linear(color), 1.0)
+    threshold = nodes.new("ShaderNodeMath")
+    threshold.operation = "GREATER_THAN"
+    threshold.inputs[1].default_value = 0.45
+    links.new(tex.outputs["Color"], multiply.inputs["Color1"])
+    links.new(multiply.outputs["Color"], bsdf.inputs["Base Color"])
+    links.new(tex.outputs["Alpha"], threshold.inputs[0])
+    links.new(threshold.outputs["Value"], mix.inputs["Fac"])
+    links.new(transparent.outputs[0], mix.inputs[1])
+    links.new(bsdf.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], out.inputs["Surface"])
+    # Eevee 兼容：裁切式透明 + 双面（属性存在才设，跨版本不报错）
+    for attr, value in (("blend_method", "CLIP"), ("alpha_threshold", 0.45),
+                        ("shadow_method", "CLIP"),
+                        ("surface_render_method", "DITHERED"),
+                        ("use_transparency_overlap", False),
+                        ("use_backface_culling", False)):
+        if hasattr(mat, attr):
+            try:
+                setattr(mat, attr, value)
+            except Exception:
+                pass
+    return mat
+
+
+def _card_mesh(name, cards, material, sway_dir=None):
+    """一档叶卡合并成一个网格：cards 为 (中心, u轴向量, v轴向量,
+    sway权重)，每卡一面（2 三角），带 UV。成百上千卡也只是一个
+    对象，scatter linked 共享网格。sway_dir 给定时加 Sway 形态键，
+    权重越大摆幅越大（柳卡下段权重高）。"""
+    verts, faces, uvs, sway_offsets = [], [], [], []
+    for center, u_axis, v_axis, sway_w in cards:
+        base = len(verts)
+        for su, sv in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+            point = center + u_axis * su + v_axis * sv
+            verts.append(tuple(point))
+            uvs.append((su + 0.5, sv + 0.5))
+            sway_offsets.append(sway_dir * sway_w if sway_dir else None)
+        faces.append((base, base + 1, base + 2, base + 3))
+    obj = _mesh_obj(name, verts, faces, material, "vegetation")
+    uv_layer = obj.data.uv_layers.new(name="UVMap")
+    for loop in obj.data.loops:
+        uv_layer.data[loop.index].uv = uvs[loop.vertex_index]
+    if sway_dir:
+        obj.shape_key_add(name="Basis")
+        sway = obj.shape_key_add(name="Sway")
+        sway.slider_min = -1.0
+        for vert, delta in zip(sway.data, sway_offsets):
+            if delta:
+                vert.co += delta
+    return obj
+
+
+def _cross_cards(cards, center, width, height, rng, sway_w=0.0):
+    """交叉双卡：一对互相垂直的叶卡，任意角度都不消失（游戏树标配）。"""
+    ang = rng.uniform(0, math.tau)
+    tilt = Vector((rng.uniform(-0.22, 0.22), rng.uniform(-0.22, 0.22), 1.0))
+    v_axis = tilt.normalized() * height
+    for extra in (0.0, math.pi / 2):
+        a = ang + extra + rng.uniform(-0.2, 0.2)
+        u_axis = Vector((math.cos(a), math.sin(a), rng.uniform(-0.15, 0.15)))
+        cards.append((center, u_axis.normalized() * width, v_axis, sway_w))
+
+
 def _strand_mesh(name, strands, material, sway_dir=None):
     """一档柳丝合并成一个网格：每条是 5 点 4 段的收分长条面片，
     成百条也只是一个对象、几百面，散布 linked 共享不爆炸。
@@ -629,7 +868,10 @@ def _willow(name, params, rng, scale):
     crown_radius 默认 3.5。单棵默认约 4600 面，散布 linked
     共享网格。wind 风力 0-1（默认 0.45，柳丝静态朝下风向
     弯曲飘移）、wind_angle 风向角（默认 25 度，0=+X）、
-    sway=true 给柳丝加 Sway 形态键并打 120 帧摆动关键帧。"""
+    sway=true 给柳丝加 Sway 形态键并打 120 帧摆动关键帧。
+    v0.9 柳默认回退旧版柳丝垂帘（约 4600 面，垂帘更整）；
+    显式 leaf_cards=true 才改挂柳叶卡（长窄叶 alpha 面片，沿
+    柳丝曲线成束垂挂，约 2000-2600 面）。"""
     variant = str(params.get("variant") or "green").lower()
     if variant not in LEAF_TIERS:
         variant = "green"
@@ -650,6 +892,8 @@ def _willow(name, params, rng, scale):
                                   if params.get("wind_angle") is not None else 25))
     wind_dir = Vector((math.cos(wind_ang), math.sin(wind_ang), 0))
     sway = bool(params.get("sway"))
+    leaf_cards = _leaf_cards_enabled(params, default=False)  # 柳默认旧垂帘
+    leaf_density = _leaf_density(params)
     f = crown_r / 2.0  # 枝干粗细随树冠缩放
     trunk_mat = _pool_material("Trunk", TRUNKS, rng, params.get("trunk_color"))
     branch_mat = _pool_material("Trunk", TRUNKS, rng, _shade_hex(params["trunk_color"], 1.25)
@@ -724,8 +968,21 @@ def _willow(name, params, rng, scale):
                 mid3 = base3.lerp(end3, 0.5) + Vector((0, 0, crown_r * 0.07))
                 add_branch(base3, mid3, end3, 0.020 * f, 0.007 * f, 1.5)
 
-    # 冠顶内层叶团垫底：圆顶隆起（中心高、边缘低），不露空心
-    for i in range(16):
+    # 冠顶内层垫底：圆顶隆起（中心高、边缘低），不露空心。
+    # 叶卡版用暗档交叉卡垫底，旧版用叶团。
+    willow_cards = {"dark": [], "mid": [], "light": []}
+    if leaf_cards:
+        for _ in range(int(120 * leaf_density)):
+            ang = rng.uniform(0, math.tau)
+            dist = crown_r * math.sqrt(rng.random()) * 0.82
+            dome_z = trunk_h + crown_r * (0.50 + 0.40 * (1 - (dist / crown_r) ** 2))
+            center = Vector((axis.x + dist * math.cos(ang),
+                             axis.y + dist * math.sin(ang),
+                             dome_z + rng.uniform(-0.10, 0.06) * crown_r))
+            _cross_cards(willow_cards[rng.choice(("dark", "dark", "mid"))],
+                         center, crown_r * rng.uniform(0.40, 0.56),
+                         crown_r * rng.uniform(0.50, 0.68), rng, sway_w=0.15)
+    for i in range(16 if not leaf_cards else 0):
         ang = rng.uniform(0, math.tau)
         dist = crown_r * rng.uniform(0.05, 0.72)
         dome_z = trunk_h + crown_r * (0.55 + 0.42 * (1 - (dist / crown_r) ** 2))
@@ -775,7 +1032,8 @@ def _willow(name, params, rng, scale):
         clusters.append((anchor, radial_frac, rng.uniform(0.5, 1.6)))
     cluster_weight = sum(w for _, _, w in clusters)
     strands = {"dark": [], "mid": [], "light": []}
-    for _ in range(strand_count):
+    effective_strands = int(strand_count * leaf_density) if leaf_cards else strand_count
+    for _ in range(effective_strands):
         pick = rng.uniform(0, cluster_weight)
         anchor, radial_frac = clusters[-1][0], clusters[-1][1]
         for c_anchor, c_frac, w in clusters:
@@ -829,20 +1087,241 @@ def _willow(name, params, rng, scale):
         if rng.random() < 0.22:
             tier = rng.choice(("dark", "mid", "light"))
         strands[tier].append((points, widths, side))
-    for tier in ("dark", "mid", "light"):
-        if strands[tier]:
-            parts.append(_strand_mesh(
-                f"{name}_strands_{tier}", strands[tier],
-                _willow_material(variant, tier, rng, explicit),
-                sway_dir=wind_dir * (0.5 * scale) if sway else None))
+        if leaf_cards:
+            # 沿柳丝曲线挂柳叶卡：主卡在中段、下段再补小卡，
+            # 卡面竖直、朝向沿束切线扭转，束间透光缝保留。
+            for t_frac, size_frac in ((0.42, 1.0), (0.78, 0.62)):
+                if t_frac > 0.5 and rng.random() < 0.74:
+                    continue
+                pos = t_frac * (len(points) - 1)
+                lo = int(pos)
+                hi = min(lo + 1, len(points) - 1)
+                center = points[lo].lerp(points[hi], pos - lo)
+                card_h = length * 0.62 * size_frac
+                center = center + Vector((0, 0, -card_h * 0.18))
+                twist2 = twist + rng.uniform(-0.5, 0.5)
+                u_dir = tangent * math.cos(twist2) + outward * math.sin(twist2)
+                willow_cards[tier].append((
+                    center,
+                    u_dir * rng.uniform(0.52, 0.80) * scale * size_frac,
+                    Vector((wind_dir.x * wind * 0.22, wind_dir.y * wind * 0.22,
+                            1.0)).normalized() * card_h,
+                    t_frac ** 1.5))
+    if leaf_cards:
+        for tier in ("dark", "mid", "light"):
+            if willow_cards[tier]:
+                parts.append(_card_mesh(
+                    f"{name}_leafcards_{tier}", willow_cards[tier],
+                    _leaf_card_material("willow", variant, tier, rng,
+                                        explicit, willow=True),
+                    sway_dir=wind_dir * (0.5 * scale) if sway else None))
+    else:
+        for tier in ("dark", "mid", "light"):
+            if strands[tier]:
+                parts.append(_strand_mesh(
+                    f"{name}_strands_{tier}", strands[tier],
+                    _willow_material(variant, tier, rng, explicit),
+                    sway_dir=wind_dir * (0.5 * scale) if sway else None))
     return parts, "vegetation"
+
+
+def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
+                      crown_base, bend, branch_count, branch_levels, jitter,
+                      density, branch_mat):
+    """圆树叶卡版（v0.9）：递归三级枝骨架，细枝梢端挂阔叶交叉卡。
+
+    冠内暗卡垫底、外层亮卡受光，卡都贴在枝段/梢端附近不悬空；
+    variant=snow 冠顶加白雪卡。单棵约 1100-1500 面。
+    """
+    parts = []
+    cards = {"dark": [], "mid": [], "light": []}
+    snow_cards = []
+    center = crown_base + Vector((0, 0, crown_r * 0.95))
+    radii = Vector((crown_r * 1.04, crown_r * 1.04, crown_r * 0.92))
+    anchors = []
+    segment_budget = [150]
+
+    def grow(start, direction, length, radius, depth):
+        if segment_budget[0] <= 0:
+            anchors.append(start.copy())
+            return
+        segment_budget[0] -= 1
+        end = start + direction * length
+        offset = end - center
+        frac = math.sqrt((offset.x / radii.x) ** 2 + (offset.y / radii.y) ** 2
+                         + (offset.z / radii.z) ** 2)
+        if frac > 1.12:  # 枝不出冠面太多，剪影收得住
+            end = center + offset * (1.12 / frac)
+        parts.append(_branch(f"{name}_twig{segment_budget[0]}", tuple(start),
+                             tuple(end), radius, radius * 0.62, branch_mat,
+                             vertices=5))
+        if depth <= 0:
+            anchors.extend([start.lerp(end, 0.55), end.copy()])
+            return
+        for _ in range(rng.randint(2, 3)):
+            axis = direction.cross(Vector((rng.uniform(-1, 1),
+                                           rng.uniform(-1, 1),
+                                           rng.uniform(-1, 1))))
+            if axis.length < 1e-4:
+                axis = Vector((0, 0, 1))
+            child = direction.copy()
+            child.rotate(Quaternion(axis.normalized(),
+                                    rng.uniform(0.30, 0.62) * (0.55 + jitter)))
+            outward = end - center
+            outward.z *= 0.4
+            if outward.length > 1e-4:
+                child = (child + outward.normalized() * 0.22
+                         + Vector((0, 0, 0.10))).normalized()
+            grow(end, child, length * rng.uniform(0.66, 0.82),
+                 radius * 0.62, depth - 1)
+
+    mains = max(4, min(branch_count + 2, 9))
+    depth = 2 if branch_levels <= 1 else 3
+    for i in range(mains):
+        ang = i / mains * math.tau + rng.uniform(-0.35, 0.35)
+        elev = rng.uniform(0.18, 0.85)
+        direction = Vector((math.cos(ang) * math.cos(elev),
+                            math.sin(ang) * math.cos(elev), math.sin(elev)))
+        start = Vector((bend.x, bend.y, trunk_h * rng.uniform(0.78, 1.02)))
+        grow(start, direction, crown_r * rng.uniform(0.72, 0.98),
+             0.070 * scale * max(0.6, crown_r / 1.1), depth)
+
+    def tier_of(point):
+        offset = point - center
+        frac = math.sqrt((offset.x / radii.x) ** 2 + (offset.y / radii.y) ** 2
+                         + (offset.z / radii.z) ** 2)
+        if frac < 0.52:
+            return "dark"
+        if frac > 0.86 or point.z > center.z + crown_r * 0.35:
+            return "light"
+        return "mid"
+
+    # 枝端成簇：每锚点 2 个交叉卡点，偏移小、贴枝不悬空
+    for anchor in anchors:
+        for _ in range(max(1, round(3 * density))):
+            point = anchor + Vector((rng.gauss(0, 0.16), rng.gauss(0, 0.16),
+                                     rng.gauss(0, 0.13))) * crown_r
+            width = crown_r * rng.uniform(0.46, 0.68)
+            _cross_cards(cards[tier_of(point)], point, width,
+                         width * rng.uniform(0.82, 1.05), rng)
+            if variant == "snow" and point.z > center.z + crown_r * 0.30 \
+                    and rng.random() < 0.55:
+                _cross_cards(snow_cards, point + Vector((0, 0, width * 0.30)),
+                             width * 0.8, width * 0.42, rng)
+    # 冠内暗卡垫底：透过外层缝隙看到的是暗叶不是空心
+    for _ in range(int(110 * density)):
+        ang = rng.uniform(0, math.tau)
+        dist = crown_r * rng.uniform(0.10, 0.62)
+        point = center + Vector((dist * math.cos(ang), dist * math.sin(ang),
+                                 crown_r * rng.uniform(-0.60, 0.20)))
+        width = crown_r * rng.uniform(0.46, 0.68)
+        _cross_cards(cards["dark"], point, width, width * 0.9, rng)
+    for tier in ("dark", "mid", "light"):
+        if cards[tier]:
+            parts.append(_card_mesh(
+                f"{name}_leafcards_{tier}", cards[tier],
+                _leaf_card_material("broad", variant, tier, rng, explicit)))
+    if snow_cards:
+        parts.append(_card_mesh(
+            f"{name}_snowcards", snow_cards,
+            _leaf_card_material("broad", variant, "light", rng,
+                                fixed_color="#f2f4f6")))
+    return parts
+
+
+def _pine_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
+                     crown_base, lean, layers, total_h, jitter, density,
+                     branch_mat):
+    """松树叶卡版（v0.9）：每层轮生垂枝，枝上挂针叶卡。
+
+    卡面沿枝向外下垂、双卡成角，层间留暗影缝；variant=snow
+    上层枝面加白雪卡。单棵约 1200-1700 面。
+    """
+    parts = []
+    cards = {"dark": [], "mid": [], "light": []}
+    snow_cards = []
+    for i in range(layers):
+        t = i / max(1, layers - 1)
+        radius = crown_r * (1.18 - 0.74 * t) * rng.uniform(0.90, 1.10)
+        depth = total_h / layers * rng.uniform(1.35, 1.70)
+        cz = trunk_h + total_h * (0.16 + 0.78 * t)
+        drift = lean * (0.5 + t)
+        axis = Vector((drift.x, drift.y, cz))
+        tier = "dark" if t < 0.3 else ("mid" if t < 0.85 else "light")
+        whorl = rng.randint(7, 9)
+        for k in range(whorl):
+            ang = k / whorl * math.tau + rng.uniform(-0.25, 0.25) + i * 0.45
+            outward = Vector((math.cos(ang), math.sin(ang), 0))
+            start = axis + Vector((0, 0, depth * 0.22))
+            mid = axis + outward * radius * 0.55 + Vector((0, 0, depth * 0.02))
+            end = axis + outward * radius * rng.uniform(0.95, 1.08) \
+                + Vector((0, 0, -depth * rng.uniform(0.34, 0.46)))
+            parts.append(_branch(f"{name}_whorl{i}_{k}a", tuple(start),
+                                 tuple(mid), 0.048 * scale, 0.030 * scale,
+                                 branch_mat, vertices=5))
+            parts.append(_branch(f"{name}_whorl{i}_{k}b", tuple(mid),
+                                 tuple(end), 0.030 * scale, 0.012 * scale,
+                                 branch_mat, vertices=5))
+            for frac in (0.30, 0.55, 0.80, 1.0):
+                if rng.random() > density:
+                    continue
+                point = start.lerp(mid, frac / 0.55) if frac <= 0.55 \
+                    else mid.lerp(end, (frac - 0.55) / 0.45)
+                point = point + Vector((rng.gauss(0, 0.05), rng.gauss(0, 0.05),
+                                        rng.gauss(0, 0.04))) * scale
+                width = max(0.38 * scale, radius * rng.uniform(0.56, 0.76))
+                v_dir = (outward + Vector((0, 0, -0.38))).normalized()
+                u_dir = Vector((-outward.y, outward.x, 0))
+                normal = v_dir.cross(u_dir).normalized()
+                card_tier = tier if frac > 0.45 else "dark"
+                for roll in (0.0, 0.96):
+                    u_axis = (u_dir * math.cos(roll)
+                              + normal * math.sin(roll)) * width
+                    cards[card_tier].append(
+                        (point, u_axis, v_dir * width * 0.92, 0.0))
+                if variant == "snow" and i >= layers - 3 and frac >= 0.55 \
+                        and rng.random() < 0.7:
+                    snow_cards.append(
+                        (point + Vector((0, 0, width * 0.16)),
+                         u_dir * width * 0.85,
+                         outward * width * 0.62, 0.0))
+        # 层内暗卡：贴干垫底，仰视不透空
+        for _ in range(int(16 * density)):
+            ang = rng.uniform(0, math.tau)
+            point = axis + Vector((radius * 0.34 * math.cos(ang),
+                                   radius * 0.34 * math.sin(ang),
+                                   rng.uniform(-0.1, 0.25) * depth))
+            width = max(0.4 * scale, radius * rng.uniform(0.55, 0.8))
+            _cross_cards(cards["dark"], point, width, width * 0.85, rng)
+    # 树梢针叶簇，不收尖锥
+    top = Vector((lean.x * 1.6, lean.y * 1.6, trunk_h + total_h * 0.99))
+    for _ in range(int(9 * density) + 3):
+        point = top + Vector((rng.gauss(0, 0.14), rng.gauss(0, 0.14),
+                              rng.gauss(0, 0.16))) * scale
+        width = crown_r * rng.uniform(0.46, 0.68)
+        _cross_cards(cards["light"], point, width, width * 1.05, rng)
+    for tier in ("dark", "mid", "light"):
+        if cards[tier]:
+            parts.append(_card_mesh(
+                f"{name}_leafcards_{tier}", cards[tier],
+                _leaf_card_material("needle", variant, tier, rng, explicit)))
+    if snow_cards:
+        parts.append(_card_mesh(
+            f"{name}_snowcards", snow_cards,
+            _leaf_card_material("needle", variant, "light", rng,
+                                fixed_color="#f2f4f6")))
+    return parts
 
 
 def _tree(name, params, rng, scale):
     """树 v0.7.1 去假：噪声位移叶团/下垂裙边、弯曲主干+分枝+根外张、
     深浅三档叶色、seed 驱动剪影不对称。旧参数全保留，新增 jitter/branches。
     v0.8 新增 style=willow 柳树（见 _willow）与 branch_levels
-    分叉层级（默认 1 = 现状不变，2 = 主枝再分细枝）。"""
+    分叉层级（默认 1 = 现状不变，2 = 主枝再分细枝）。
+    v0.9 leaf_cards 松/圆默认开：枝骨架+叶卡（枝叶分明，程序
+    叶纹理 alpha 裁切），leaf_density 调密度；leaf_cards=false
+    回退团块/裙边旧版。willow 例外默认旧柳丝垂帘（见 _willow），
+    显式 leaf_cards=true 才挂柳叶卡。"""
     style = str(params.get("style") or "pine").lower()
     if style == "willow":
         return _willow(name, params, rng, scale)
@@ -877,6 +1356,23 @@ def _tree(name, params, rng, scale):
 
     def leaf(tier):
         return _leaf_material(variant, tier, rng, explicit)
+
+    if _leaf_cards_enabled(params):
+        density = _leaf_density(params)
+        if style == "round":
+            parts.extend(_round_leaf_cards(
+                name, variant, explicit, rng, scale, crown_r, trunk_h,
+                crown_base, bend, branch_count, branch_levels, jitter,
+                density, branch_mat))
+        else:
+            layers = max(3, min(int(params.get("layers")
+                                    or rng.randint(4, 5)), 7))
+            total_h = float(params.get("crown_height") or 3.2) * scale
+            parts.extend(_pine_leaf_cards(
+                name, variant, explicit, rng, scale, crown_r, trunk_h,
+                crown_base, lean, layers, total_h, jitter, density,
+                branch_mat))
+        return parts, "vegetation"
 
     if style == "round":
         # 叶团簇：内层暗团垫底、外层亮团受光，大小/位置全随机
@@ -2848,12 +3344,38 @@ def game_prop(server, params):
                                              rng.uniform(0.35, 0.6) * math.sin(lang), 0)))
         collection = "vegetation"
     elif kind == "shrub":
-        # 灌木丛：多团噪声叶球簇 + 点缀小花，中景填充
+        # 灌木丛：v0.9 默认细枝+阔叶卡簇，leaf_cards=false 回退叶团；
+        # 点缀小花，中景填充
         radius = float(params.get("radius") or 0.8) * scale
         variant = str(params.get("variant") or "green").lower()
         if variant not in LEAF_TIERS:
             variant = "green"
-        for i in range(rng.randint(4, 6)):
+        if _leaf_cards_enabled(params):
+            twig_mat = _pool_material("Trunk", TRUNKS, rng)
+            shrub_cards = {"dark": [], "mid": [], "light": []}
+            for i in range(rng.randint(7, 10)):
+                ang = rng.uniform(0, math.tau)
+                reach = radius * rng.uniform(0.45, 0.95)
+                tip = Vector((reach * math.cos(ang), reach * math.sin(ang),
+                              radius * rng.uniform(0.55, 1.15)))
+                parts.append(_branch(f"{name}_twig{i}", (0, 0, 0.05 * scale),
+                                     tuple(tip), 0.035 * scale, 0.012 * scale,
+                                     twig_mat, vertices=5))
+                for _ in range(max(2, round(4 * _leaf_density(params)))):
+                    point = tip + Vector((rng.gauss(0, 0.22), rng.gauss(0, 0.22),
+                                          rng.gauss(0, 0.16))) * radius
+                    tier = "light" if point.z > radius * 0.85 else \
+                        rng.choice(("dark", "mid", "mid"))
+                    width = radius * rng.uniform(0.55, 0.85)
+                    _cross_cards(shrub_cards[tier], point, width,
+                                 width * 0.9, rng)
+            for tier in ("dark", "mid", "light"):
+                if shrub_cards[tier]:
+                    parts.append(_card_mesh(
+                        f"{name}_leafcards_{tier}", shrub_cards[tier],
+                        _leaf_card_material("broad", variant, tier, rng,
+                                            params.get("color"))))
+        for i in range(rng.randint(4, 6) if not _leaf_cards_enabled(params) else 0):
             ang, dist = rng.uniform(0, math.tau), rng.uniform(0, 0.55) * radius
             tier = rng.choice(("dark", "mid", "mid", "light"))
             blob = _foliage_blob(
@@ -3052,7 +3574,17 @@ def _vary_copy_colors(copy, rng):
             if prefix in original.name:
                 slot.link = "OBJECT"
                 color = rng.choice(palette)
-                slot.material = _material(f"LP_{prefix}_{color.lstrip('#')}", color)
+                if "_Card" in original.name:
+                    # 叶卡材质换色：重建带纹理的叶卡材质，不退回纯色
+                    kind = next((k for k in ("broad", "needle", "willow")
+                                 if f"_Card{k.capitalize()}_" in original.name),
+                                "broad")
+                    slot.material = _leaf_card_material(
+                        kind, "green", "mid", rng, fixed_color=color,
+                        name_prefix=prefix)
+                else:
+                    slot.material = _material(
+                        f"LP_{prefix}_{color.lstrip('#')}", color)
                 break
 
 

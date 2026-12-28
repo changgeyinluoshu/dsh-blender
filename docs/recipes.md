@@ -144,9 +144,12 @@
    - 树：`blender_prop kind=tree name=Tree location=[0,0,-50] seed=2` →
      `blender_scatter source=Tree count=140 area_radius=28 avoid_radius=14 seed=3`；
      想要秋色林再建一棵 `variant=autumn` 的源散布 40 棵点缀；
-     树冠已噪声位移+深浅三档叶色（`jitter` 0-1 调不规则度、
-     `branches` 调分枝数、`branch_levels=2` 加二级细枝），
-     池边/河边用 `style=willow` 垂柳，换 seed 剪影明显不同；散布换色按
+     松/圆树默认枝骨架+叶卡（v0.9 枝叶分明，深浅三档叶色；
+     `jitter` 0-1 调不规则度、`branches` 调分枝数、
+     `branch_levels=2` 加二级细枝、`leaf_density` 调叶卡密度，
+     `leaf_cards=false` 回退团块树冠），
+     池边/河边用 `style=willow` 垂柳（默认旧柳丝垂帘更整，
+     显式 `leaf_cards=true` 才挂柳叶卡），换 seed 剪影明显不同；散布换色按
      档位重抽，秋/春/雪变体不会被换成绿；
    - 石头：`blender_prop kind=rock name=Rock location=[0,0,-50]` →
      `blender_scatter source=Rock count=60 area_radius=26 avoid_radius=12 seed=5 collection=Props`；
@@ -161,7 +164,7 @@
 
 组织约定：对象自动进 Terrain / Buildings / Props / Vegetation / Lighting 集合。
 散布默认 linked 共享网格 + OBJECT 链接材质逐个换色——改源树全森林跟着变，
-导出 GLB 展开为独立节点；草花几百株面数很低，文件体积可控，上千请考虑引擎实例化。
+导出 GLB 展开为独立节点，叶卡程序纹理随 GLB 嵌入（FBX/OBJ 需另打包贴图）；草花几百株面数很低，文件体积可控，上千请考虑引擎实例化。
 
 常见翻车：树长在屋顶上 → avoid_radius 太小；道路被地形埋掉 → 道路 z 抬到 0.05
 或加大 flat_radius；画面发灰 → atmosphere 默认已设 Standard，若被改回 AgX 颜色会变淡；
