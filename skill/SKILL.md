@@ -154,7 +154,7 @@ UV 全碎——每步的检查点都在下面。
 
 | 维度 | lowpoly（低多边形） | stylized（风格化） |
 | --- | --- | --- |
-| 单件面数 | 道具 100–800 三角面；树 800–2,500（咱们叶卡版 pine/round 约 1,050 面；willow 默认旧柳丝垂帘约 4,600 面、显式 `leaf_cards=true` 柳叶卡约 2,050 面；`leaf_cards=false` 团块版 pine 约 750、round 约 350）；房子 500–2,000 | 道具 800–3,000；主体建筑/载具 3k–15k，细节件可以密 |
+| 单件面数 | 道具 100–800 三角面；树 800–2,500（咱们叶卡版 pine 约 1,030、round 约 900 面（v0.10 树形重做：松非线性冠廓、圆多瓣冠低分叉）；willow 默认旧柳丝垂帘约 4,600 面、显式 `leaf_cards=true` 柳叶卡约 2,050 面；`leaf_cards=false` 团块版 pine 约 750、round 约 350）；房子 500–2,000 | 道具 800–3,000；主体建筑/载具 3k–15k，细节件可以密 |
 | 曲面段数 | 圆柱/球 8–16 段，剪影顺滑即可；地形 `blender_terrain resolution=32–64` | 16–32 段；地形 `resolution=64–128`，`height` 起伏更明显 |
 | 倒角 | 可有可无，锐边+平面着色就是风格；大件棱边 5–20mm 防「纸片感」 | 必倒角 2–10mm + 平滑着色，靠高光出层次（§2.4） |
 | 材质 | 纯色平面色块，`color_by_height=true` 让地形按高度分色带；粗糙度拉满、无贴图 | 主/辅/点缀三色分层（§3），粗糙度有对比；程序材质预设（木/石/金属）可用 |
@@ -308,6 +308,14 @@ observe（读真实状态）→ decide（对照简报/目标规格查差什么�
   已执行记录一起带回 observe 重新判断（§5 三轮同理）。
 - **每步留日志**：步号、观察到的状态、决定、理由写一份
   运行日志，复盘时看日志比翻截图快。
+- **多步建造走事务 batch**：部件清单定好后用
+  `blender_batch`（默认 `atomic=true`）一次传完——整批
+  一个 undo 步，任一步失败自动回滚不留半成品，回复的
+  `scene_diff`（新增/删除/修改）就是 observe 证据，
+  对照简报部件清单核对再报 done。保存/导出不能进
+  atomic 批（回滚撤不回磁盘），batch 成功后单独调用；
+  无头会话失败时 `rolled_back=false` 是如实报告，
+  半成品按 scene_diff 清理或重跑。
 - 原型验证（2026-12-27）：故意把一棵树种偏到 (5.6, 1.8)，
   循环靠 observe 发现、自动挪回目标 (3, 0)，四棵树全部
   对位后才报 done——治的正是「agent 说搭好了其实没对位」。
@@ -509,6 +517,8 @@ observe（读真实状态）→ decide（对照简报/目标规格查差什么�
   风格包/引擎管线的结构与清单要点，文字重写并落到 blender_* 工具；
 - [TianyuCodings/NanoSkydive](https://github.com/TianyuCodings/NanoSkydive)
   —— §8.5 observe/act 闭环验证的思路（MIT）；
+- [EL4CTEO/rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp)
+  —— batch 事务化（全有或全无、场景 diff、失败回滚）的设计经验；
 - [EL4CTEO/blender-skills](https://github.com/EL4CTEO/blender-skills)
   —— blender-asset-qa 缺陷优先级、game-optimization 面数/材质预算、
   retopology-uv 的减面选型与 texel density 概念；
@@ -521,3 +531,8 @@ observe（读真实状态）→ decide（对照简报/目标规格查差什么�
   —— §10 长跑迭代协议、分级验收（单帧→短动画→低清样片→终稿）、
   试渲估算渲染时间与阶段冻结的工作流经验，文字原创、
   落点为本仓库工具与人工关卡。
+- 树形重做（v0.10）借鉴：[Blender Artists 论坛 skin-modifier 枝骨架做法](https://blenderartists.org/t/origin-cube/1618704)、
+  Weber–Penn 冠形包络（经 [GoodPie/modular_tree](https://github.com/GoodPie/modular_tree) 与
+  [SkyeShark/SeedThree](https://github.com/SkyeShark/SeedThree) 的参数化经验）、
+  [Games Artist《Lush Tree》](https://gamesartist.co.uk/lush-tree/) 多瓣冠（大瓣中心小瓣外围）；
+  只借鉴结构经验，代码与文字原创。

@@ -2,6 +2,36 @@
 
 本文件记录 dsh-blender-studio 的所有重要变更。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 0.10.0
+
+树形重做（论坛/GitHub 学习：Blender Artists skin-modifier
+枝骨架、Weber–Penn 冠形包络、Games Artist 多瓣冠）+
+batch 事务回滚版（借鉴 EL4CTEO/rust-blender-mcp 的事务设计经验）：
+
+- **`batch.execute` 默认事务化**（`atomic=true`）：执行前压一个
+  undo 步、整批只占一个撤销步（用户 Ctrl+Z 一次撤整批），
+  任一步失败自动回滚到执行前，不再留半成品场景；
+- **回复附 `scene_diff`**：新增/删除/修改对象名列表
+  （执行前后快照对比；失败时 diff 显示回滚前尝试的变更）；
+- **atomic 批拒绝写文件步骤**：`export.file` 与
+  `file.op` 的 save/save_as/open/new/revert/undo/redo
+  直接报错并指引拆分（回滚撤不回磁盘）；保存/导出请在
+  batch 成功后单独调用。旧批里若混了导出步骤，需拆分
+  或传 `atomic=false`；
+- **兼容回退**：`atomic=false` 回到旧行为（遇错即停、
+  已执行步骤保留，仍附 scene_diff）；
+- **松不再大葱**：非线性冠廓（下部外张/中部收腰/上部
+  渐收不尖）、轮生枝缺枝留缝、枝长参差、下层长垂上层
+  短扬、干更短粗冠更宽；
+- **圆树不再西蓝花**：低分叉粗主枝、主枝平展冠底露
+  骨架、多瓣不规则冠（大瓣中心小瓣外围）、叶簇大小
+  分级+透光缺口、内层暗卡减半；灌木簇大小同步分级。
+  柳保持旧垂帘默认不动。单棵松约 1,030 面、圆约 900 面；
+- 诚实边界：后台（无头）模式没有撤销栈，失败时
+  `rolled_back=false` 并说明原因，不假装回滚；
+  `python.exec` 任意代码的写文件动作无法拦截。
+  GUI 回滚路径待本机实测。
+
 ## 0.9.0
 
 叶片卡片版（枝叶分明）：

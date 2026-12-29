@@ -329,6 +329,46 @@ def model_array_path(server, params):
 
 # ------------------------------------------------------------------ 批量
 
+# atomic batch 里禁止的写文件步骤：回滚撤不回磁盘上的文件。
+_ATOMIC_FORBIDDEN = {"export.file"}
+_ATOMIC_FORBIDDEN_FILE_ACTIONS = {"save", "save_as", "open", "new", "revert", "undo", "redo"}
+
+
+def _scene_snapshot():
+    """对象名 -> (类型, 位置, 尺寸) 快照，供 batch 前后 diff。"""
+    snap = {}
+    for obj in bpy.context.scene.objects:
+        snap[obj.name] = (
+            obj.type,
+            tuple(round(v, 4) for v in obj.location),
+            tuple(round(v, 4) for v in obj.dimensions),
+        )
+    return snap
+
+
+def _scene_diff(before, after):
+    added = sorted(set(after) - set(before))
+    removed = sorted(set(before) - set(after))
+    modified = sorted(
+        name for name in set(before) & set(after) if before[name] != after[name]
+    )
+    return {"added": added, "removed": removed, "modified": modified}
+
+
+def _atomic_violation(steps):
+    """返回 atomic batch 中第一个写文件步骤的说明，没有则 None。"""
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            continue
+        cmd = str(step.get("cmd") or "")
+        if cmd in _ATOMIC_FORBIDDEN:
+            return f"第 {index} 步 {cmd} 会写文件"
+        if cmd == "file.op":
+            action = str((step.get("params") or {}).get("action") or "info").lower()
+            if action in _ATOMIC_FORBIDDEN_FILE_ACTIONS:
+                return f"第 {index} 步 file.op action={action} 会写文件或动撤销栈"
+    return None
+
 
 @registry.command("batch.execute")
 def batch_execute(server, params):
@@ -336,6 +376,14 @@ def batch_execute(server, params):
 
     建复杂模型时把几十步塞进一次调用，省往返。默认遇错即停
     （stop_on_error=false 可继续跑完并汇总错误）。不允许嵌套 batch。
+
+    atomic（默认 true）：整批是一个事务——执行前压一个 undo 步，
+    任一步失败自动回滚到执行前，不留半成品；回复附 scene_diff
+    （新增/删除/修改对象名）。atomic 批里禁止 save/export 等写文件
+    步骤（回滚撤不回磁盘），请拆到批外单独调用；atomic=false
+    回到旧行为（已执行步骤保留）。后台（无头）模式没有撤销栈，
+    失败时 rolled_back=false 并说明原因，不假装回滚成功。
+    事务设计借鉴 EL4CTEO/rust-blender-mcp 的 batch 经验。
     """
     steps = params.get("steps")
     if not isinstance(steps, (list, tuple)) or not steps:
@@ -343,34 +391,93 @@ def batch_execute(server, params):
     if len(steps) > 200:
         raise protocol.CommandError(f"steps 太多（{len(steps)}），单次最多 200 步。", code="BAD_REQUEST")
     stop_on_error = params.get("stop_on_error", True) is not False
+    atomic = params.get("atomic", True) is not False
+    if atomic:
+        violation = _atomic_violation(steps)
+        if violation:
+            raise protocol.CommandError(
+                f"atomic batch 拒绝执行：{violation}，回滚撤不回磁盘文件。"
+                "请把保存/导出拆到 batch 之外单独调用，或传 atomic=false 用旧行为。",
+                code="ATOMIC_WRITE_FORBIDDEN",
+            )
+    before = _scene_snapshot()
+    # GUI 下关掉全局撤销的自动压步，整批只占一个 undo 步：
+    # 执行前压 pre 步，成功后压 post 步（用户 Ctrl+Z 一次撤整批），
+    # 失败 undo 回 pre。后台模式无撤销栈，跳过并如实报告。
+    edit_prefs = None
+    prev_global_undo = None
+    undo_ready = False
+    if atomic and not bpy.app.background:
+        try:
+            edit_prefs = bpy.context.preferences.edit
+            prev_global_undo = edit_prefs.use_global_undo
+            edit_prefs.use_global_undo = False
+            bpy.ops.ed.undo_push(message="dsh-blender batch (pre)")
+            undo_ready = True
+        except Exception:  # noqa: BLE001 - 撤销不可用时降级为如实报告
+            undo_ready = False
     results = []
     failed = 0
-    for index, step in enumerate(steps):
-        if not isinstance(step, dict) or not step.get("cmd"):
-            results.append({"index": index, "ok": False, "error": "step 需要 cmd 字段"})
-            failed += 1
-            if stop_on_error:
-                break
-            continue
-        cmd = str(step["cmd"])
-        if cmd == "batch.execute":
-            results.append({"index": index, "cmd": cmd, "ok": False, "error": "不允许嵌套 batch"})
-            failed += 1
-            if stop_on_error:
-                break
-            continue
+    try:
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict) or not step.get("cmd"):
+                results.append({"index": index, "ok": False, "error": "step 需要 cmd 字段"})
+                failed += 1
+                if stop_on_error:
+                    break
+                continue
+            cmd = str(step["cmd"])
+            if cmd == "batch.execute":
+                results.append({"index": index, "cmd": cmd, "ok": False, "error": "不允许嵌套 batch"})
+                failed += 1
+                if stop_on_error:
+                    break
+                continue
+            try:
+                value = registry.execute(cmd, step.get("params") or {}, server=server)
+                results.append({"index": index, "cmd": cmd, "ok": True, "result": value})
+            except protocol.CommandError as exc:
+                results.append({"index": index, "cmd": cmd, "ok": False,
+                                "error": str(exc), "code": getattr(exc, "code", None)})
+                failed += 1
+                if stop_on_error:
+                    break
+            except Exception as exc:  # noqa: BLE001 - 汇总给 agent 看，不中断整批
+                results.append({"index": index, "cmd": cmd, "ok": False, "error": str(exc)})
+                failed += 1
+                if stop_on_error:
+                    break
+    finally:
+        if edit_prefs is not None and prev_global_undo is not None:
+            try:
+                edit_prefs.use_global_undo = prev_global_undo
+            except Exception:  # noqa: BLE001
+                pass
+    diff = _scene_diff(before, _scene_snapshot())
+    rolled_back = False
+    rollback_note = None
+    if atomic and failed:
+        if undo_ready:
+            try:
+                bpy.ops.ed.undo()
+                bpy.ops.ed.undo_push(message="dsh-blender batch (rolled back)")
+                rolled_back = True
+                rollback_note = "已回滚到 batch 执行前；scene_diff 是回滚前尝试造成的变更。"
+            except Exception as exc:  # noqa: BLE001
+                rollback_note = f"回滚失败：{exc}；半成品仍在场景里，见 scene_diff。"
+        elif bpy.app.background:
+            rollback_note = ("后台（无头）模式没有撤销栈，无法回滚；"
+                             "半成品仍在场景里，见 scene_diff。GUI 会话中会自动回滚。")
+        else:
+            rollback_note = "撤销栈不可用，未能回滚；半成品仍在场景里，见 scene_diff。"
+    elif atomic and undo_ready:
         try:
-            value = registry.execute(cmd, step.get("params") or {}, server=server)
-            results.append({"index": index, "cmd": cmd, "ok": True, "result": value})
-        except protocol.CommandError as exc:
-            results.append({"index": index, "cmd": cmd, "ok": False,
-                            "error": str(exc), "code": getattr(exc, "code", None)})
-            failed += 1
-            if stop_on_error:
-                break
-        except Exception as exc:  # noqa: BLE001 - 汇总给 agent 看，不中断整批
-            results.append({"index": index, "cmd": cmd, "ok": False, "error": str(exc)})
-            failed += 1
-            if stop_on_error:
-                break
-    return {"total": len(steps), "executed": len(results), "failed": failed, "results": results}
+            bpy.ops.ed.undo_push(message="dsh-blender batch")
+        except Exception:  # noqa: BLE001
+            pass
+    out = {"total": len(steps), "executed": len(results), "failed": failed,
+           "atomic": atomic, "rolled_back": rolled_back,
+           "scene_diff": diff, "results": results}
+    if rollback_note:
+        out["rollback_note"] = rollback_note
+    return out

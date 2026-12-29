@@ -1136,8 +1136,21 @@ def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
     parts = []
     cards = {"dark": [], "mid": [], "light": []}
     snow_cards = []
-    center = crown_base + Vector((0, 0, crown_r * 0.95))
-    radii = Vector((crown_r * 1.04, crown_r * 1.04, crown_r * 0.92))
+    # 多瓣冠（论坛/Games Artist 做法：大小不一的冠瓣拼剪影，
+    # 大瓣靠中心、小瓣在外围），不再是单个球形包络=西蓝花。
+    center = crown_base + Vector((rng.uniform(-0.12, 0.12) * crown_r,
+                                  rng.uniform(-0.12, 0.12) * crown_r,
+                                  crown_r * 0.80))
+    radii = Vector((crown_r * 1.20, crown_r * 1.12, crown_r * 0.80))
+    lobes = [(center, 1.0)]
+    lobe_phase = rng.uniform(0, math.tau)
+    for li in range(rng.randint(4, 6)):
+        lang = lobe_phase + li / 5 * math.tau + rng.uniform(-0.5, 0.5)
+        ldist = crown_r * rng.uniform(0.55, 1.0)
+        lobes.append((center + Vector((ldist * math.cos(lang),
+                                       ldist * math.sin(lang) * 0.9,
+                                       crown_r * rng.uniform(-0.38, 0.42))),
+                      rng.uniform(0.42, 0.68)))
     anchors = []
     segment_budget = [150]
 
@@ -1150,8 +1163,8 @@ def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
         offset = end - center
         frac = math.sqrt((offset.x / radii.x) ** 2 + (offset.y / radii.y) ** 2
                          + (offset.z / radii.z) ** 2)
-        if frac > 1.12:  # 枝不出冠面太多，剪影收得住
-            end = center + offset * (1.12 / frac)
+        if frac > 1.08:  # 枝不出冠面太多，剪影收得住
+            end = center + offset * (1.08 / frac)
         parts.append(_branch(f"{name}_twig{segment_budget[0]}", tuple(start),
                              tuple(end), radius, radius * 0.62, branch_mat,
                              vertices=5))
@@ -1166,12 +1179,12 @@ def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
                 axis = Vector((0, 0, 1))
             child = direction.copy()
             child.rotate(Quaternion(axis.normalized(),
-                                    rng.uniform(0.30, 0.62) * (0.55 + jitter)))
+                                    rng.uniform(0.38, 0.78) * (0.55 + jitter)))
             outward = end - center
             outward.z *= 0.4
             if outward.length > 1e-4:
                 child = (child + outward.normalized() * 0.22
-                         + Vector((0, 0, 0.10))).normalized()
+                         + Vector((0, 0, 0.03))).normalized()
             grow(end, child, length * rng.uniform(0.66, 0.82),
                  radius * 0.62, depth - 1)
 
@@ -1179,12 +1192,15 @@ def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
     depth = 2 if branch_levels <= 1 else 3
     for i in range(mains):
         ang = i / mains * math.tau + rng.uniform(-0.35, 0.35)
-        elev = rng.uniform(0.18, 0.85)
+        elev = rng.uniform(-0.05, 0.62)  # 主枝更平展，冠底露骨架
         direction = Vector((math.cos(ang) * math.cos(elev),
                             math.sin(ang) * math.cos(elev), math.sin(elev)))
-        start = Vector((bend.x, bend.y, trunk_h * rng.uniform(0.78, 1.02)))
-        grow(start, direction, crown_r * rng.uniform(0.72, 0.98),
-             0.070 * scale * max(0.6, crown_r / 1.1), depth)
+        # 低分叉粗主枝（Weber-Penn/skin modifier 经验：枝是干的
+        # 延续，分叉越低越粗越不像西蓝花细柄）
+        start = Vector((bend.x, bend.y, trunk_h * rng.uniform(0.40, 0.78)))
+        asym = 1.0 + 0.28 * math.cos(ang - lobe_phase)  # 一侧冠更张
+        grow(start, direction, crown_r * rng.uniform(0.85, 1.20) * asym,
+             0.115 * scale * max(0.6, crown_r / 1.1), depth)
 
     def tier_of(point):
         offset = point - center
@@ -1198,10 +1214,20 @@ def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
 
     # 枝端成簇：每锚点 2 个交叉卡点，偏移小、贴枝不悬空
     for anchor in anchors:
+        if rng.random() < 0.14:
+            continue  # 留透光缺口，冠不糊成一坨
         for _ in range(max(1, round(3 * density))):
             point = anchor + Vector((rng.gauss(0, 0.16), rng.gauss(0, 0.16),
                                      rng.gauss(0, 0.13))) * crown_r
-            width = crown_r * rng.uniform(0.46, 0.68)
+            _off = point - center
+            _frac = math.sqrt((_off.x / radii.x) ** 2 + (_off.y / radii.y) ** 2
+                              + (_off.z / radii.z) ** 2)
+            if _frac > 1.12:  # 叶卡不悬空飘出冠外
+                point = center + _off * (1.12 / _frac)
+            # 簇大小分级：大中小混排（Games Artist 大瓣中心小瓣外围）
+            width = crown_r * rng.choice((rng.uniform(0.30, 0.44),
+                                          rng.uniform(0.46, 0.66),
+                                          rng.uniform(0.66, 0.88)))
             _cross_cards(cards[tier_of(point)], point, width,
                          width * rng.uniform(0.82, 1.05), rng)
             if variant == "snow" and point.z > center.z + crown_r * 0.30 \
@@ -1209,12 +1235,12 @@ def _round_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
                 _cross_cards(snow_cards, point + Vector((0, 0, width * 0.30)),
                              width * 0.8, width * 0.42, rng)
     # 冠内暗卡垫底：透过外层缝隙看到的是暗叶不是空心
-    for _ in range(int(110 * density)):
+    for _ in range(int(58 * density)):
         ang = rng.uniform(0, math.tau)
         dist = crown_r * rng.uniform(0.10, 0.62)
         point = center + Vector((dist * math.cos(ang), dist * math.sin(ang),
                                  crown_r * rng.uniform(-0.60, 0.20)))
-        width = crown_r * rng.uniform(0.46, 0.68)
+        width = crown_r * rng.uniform(0.55, 0.85)
         _cross_cards(cards["dark"], point, width, width * 0.9, rng)
     for tier in ("dark", "mid", "light"):
         if cards[tier]:
@@ -1240,22 +1266,32 @@ def _pine_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
     parts = []
     cards = {"dark": [], "mid": [], "light": []}
     snow_cards = []
+    # 非线性冠廓（Weber-Penn 冠形包络）：下部外张、中部收腰、
+    # 上部渐收但不尖——线性收锥+等距轮生正是大葱感来源。
+    profile = (1.08, 1.22, 1.08, 0.88, 0.68, 0.50, 0.36)
     for i in range(layers):
         t = i / max(1, layers - 1)
-        radius = crown_r * (1.18 - 0.74 * t) * rng.uniform(0.90, 1.10)
-        depth = total_h / layers * rng.uniform(1.35, 1.70)
-        cz = trunk_h + total_h * (0.16 + 0.78 * t)
+        pf = profile[min(len(profile) - 1,
+                         round(t * (len(profile) - 1)))]
+        radius = crown_r * pf * rng.uniform(0.86, 1.14)
+        depth = total_h / layers * rng.uniform(1.25, 1.75)
+        cz = trunk_h + total_h * (0.10 + 0.82 * (t ** 0.92)
+                                  + rng.uniform(-0.025, 0.025))
         drift = lean * (0.5 + t)
         axis = Vector((drift.x, drift.y, cz))
         tier = "dark" if t < 0.3 else ("mid" if t < 0.85 else "light")
-        whorl = rng.randint(7, 9)
+        whorl = rng.randint(5, 9)
         for k in range(whorl):
-            ang = k / whorl * math.tau + rng.uniform(-0.25, 0.25) + i * 0.45
+            if rng.random() < 0.16:
+                continue  # 缺枝留缝，轮生不排队
+            ang = k / whorl * math.tau + rng.uniform(-0.42, 0.42) + i * 0.45
             outward = Vector((math.cos(ang), math.sin(ang), 0))
             start = axis + Vector((0, 0, depth * 0.22))
             mid = axis + outward * radius * 0.55 + Vector((0, 0, depth * 0.02))
-            end = axis + outward * radius * rng.uniform(0.95, 1.08) \
-                + Vector((0, 0, -depth * rng.uniform(0.34, 0.46)))
+            # 下层枝长而垂、上层短而扬（针叶树轮生枝真实梯度）
+            droop = rng.uniform(0.42, 0.62) * (1.0 - t) - 0.10 * t
+            end = axis + outward * radius * rng.uniform(0.82, 1.16) \
+                + Vector((0, 0, -depth * droop))
             parts.append(_branch(f"{name}_whorl{i}_{k}a", tuple(start),
                                  tuple(mid), 0.048 * scale, 0.030 * scale,
                                  branch_mat, vertices=5))
@@ -1269,7 +1305,7 @@ def _pine_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
                     else mid.lerp(end, (frac - 0.55) / 0.45)
                 point = point + Vector((rng.gauss(0, 0.05), rng.gauss(0, 0.05),
                                         rng.gauss(0, 0.04))) * scale
-                width = max(0.38 * scale, radius * rng.uniform(0.56, 0.76))
+                width = max(0.34 * scale, radius * rng.choice((rng.uniform(0.42,0.58), rng.uniform(0.58,0.80), rng.uniform(0.80,1.0))))
                 v_dir = (outward + Vector((0, 0, -0.38))).normalized()
                 u_dir = Vector((-outward.y, outward.x, 0))
                 normal = v_dir.cross(u_dir).normalized()
@@ -1286,7 +1322,7 @@ def _pine_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
                          u_dir * width * 0.85,
                          outward * width * 0.62, 0.0))
         # 层内暗卡：贴干垫底，仰视不透空
-        for _ in range(int(16 * density)):
+        for _ in range(int(9 * density)):
             ang = rng.uniform(0, math.tau)
             point = axis + Vector((radius * 0.34 * math.cos(ang),
                                    radius * 0.34 * math.sin(ang),
@@ -1294,11 +1330,12 @@ def _pine_leaf_cards(name, variant, explicit, rng, scale, crown_r, trunk_h,
             width = max(0.4 * scale, radius * rng.uniform(0.55, 0.8))
             _cross_cards(cards["dark"], point, width, width * 0.85, rng)
     # 树梢针叶簇，不收尖锥
-    top = Vector((lean.x * 1.6, lean.y * 1.6, trunk_h + total_h * 0.99))
-    for _ in range(int(9 * density) + 3):
+    top = Vector((lean.x * 1.6 + rng.uniform(-0.1, 0.1) * scale,
+                  lean.y * 1.6, trunk_h + total_h * 0.96))
+    for _ in range(int(10 * density) + 4):
         point = top + Vector((rng.gauss(0, 0.14), rng.gauss(0, 0.14),
                               rng.gauss(0, 0.16))) * scale
-        width = crown_r * rng.uniform(0.46, 0.68)
+        width = crown_r * rng.uniform(0.42, 0.62)
         _cross_cards(cards["light"], point, width, width * 1.05, rng)
     for tier in ("dark", "mid", "light"):
         if cards[tier]:
@@ -1332,8 +1369,12 @@ def _tree(name, params, rng, scale):
     branch_count = max(0, min(int(params.get("branches") if params.get("branches") is not None else 4), 8))
     branch_levels = max(1, min(int(params.get("branch_levels")
                                    if params.get("branch_levels") is not None else 1), 3))
-    trunk_h = float(params.get("trunk_height") or 1.2) * scale * rng.uniform(0.85, 1.2)
-    crown_r = float(params.get("crown_radius") or 1.1) * scale
+    # 干冠比：圆树短粗干+宽冠、松干更短冠更宽（显式参数优先）
+    trunk_h = float(params.get("trunk_height")
+                    or (1.0 if style == "round" else 0.95)) \
+        * scale * rng.uniform(0.85, 1.15)
+    crown_r = float(params.get("crown_radius")
+                    or (1.25 if style == "round" else 1.2)) * scale
     trunk_mat = _pool_material("Trunk", TRUNKS, rng, params.get("trunk_color"))
     branch_mat = _pool_material("Trunk", TRUNKS, rng, _shade_hex(params["trunk_color"], 1.25)
                                 if params.get("trunk_color") else None)
@@ -1342,10 +1383,13 @@ def _tree(name, params, rng, scale):
     parts = []
     # 主干两段微弯 + 根部外张（不再是直筒插地）
     bend = lean * 0.45 + Vector((rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), 0)) * scale
+    trunk_r = (0.27 if style == "round" else 0.24) * scale
     parts.append(_branch(f"{name}_trunk0", (0, 0, -0.05 * scale),
-                         (bend.x, bend.y, trunk_h * 0.55), 0.21 * scale, 0.15 * scale, trunk_mat))
+                         (bend.x, bend.y, trunk_h * 0.55),
+                         trunk_r, trunk_r * 0.72, trunk_mat))
     parts.append(_branch(f"{name}_trunk1", (bend.x, bend.y, trunk_h * 0.5),
-                         (lean.x, lean.y, trunk_h + crown_r * 0.7), 0.15 * scale, 0.06 * scale, trunk_mat))
+                         (lean.x, lean.y, trunk_h + crown_r * 0.7),
+                         trunk_r * 0.72, 0.06 * scale, trunk_mat))
     for i in range(rng.randint(4, 5)):
         ang = i / 5 * math.tau + rng.uniform(-0.3, 0.3)
         reach = rng.uniform(0.34, 0.48) * scale
@@ -1366,8 +1410,8 @@ def _tree(name, params, rng, scale):
                 density, branch_mat))
         else:
             layers = max(3, min(int(params.get("layers")
-                                    or rng.randint(4, 5)), 7))
-            total_h = float(params.get("crown_height") or 3.2) * scale
+                                    or rng.randint(5, 6)), 7))
+            total_h = float(params.get("crown_height") or 2.9) * scale
             parts.extend(_pine_leaf_cards(
                 name, variant, explicit, rng, scale, crown_r, trunk_h,
                 crown_base, lean, layers, total_h, jitter, density,
@@ -3366,7 +3410,7 @@ def game_prop(server, params):
                                           rng.gauss(0, 0.16))) * radius
                     tier = "light" if point.z > radius * 0.85 else \
                         rng.choice(("dark", "mid", "mid"))
-                    width = radius * rng.uniform(0.55, 0.85)
+                    width = radius * rng.choice((rng.uniform(0.38,0.55), rng.uniform(0.55,0.80), rng.uniform(0.80,1.0)))
                     _cross_cards(shrub_cards[tier], point, width,
                                  width * 0.9, rng)
             for tier in ("dark", "mid", "light"):
